@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, FileDown, Grid2X2, Search } from 'lucide-react';
+import { Eye, EyeOff, FileDown, Grid2X2, KeyRound, Search } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useOsintStore } from '../../store/useOsintStore';
 import { formatLocalTime, formatZuluTime } from '../../utils/coordinates';
@@ -48,6 +48,7 @@ export const TopCommandBar = memo(function TopCommandBar() {
   const events = useOsintStore((s) => s.events);
   const setActiveDrawerTab = useOsintStore((s) => s.setActiveDrawerTab);
   const toggleMatrixOpen = useOsintStore((s) => s.toggleMatrixOpen);
+  const setSourcesModalOpen = useOsintStore((s) => s.setSourcesModalOpen);
   const playbackIndex = useOsintStore((s) => s.playbackIndex);
 
   const { activeCount, alertCount, modeBadge } = useMemo(() => {
@@ -86,6 +87,16 @@ export const TopCommandBar = memo(function TopCommandBar() {
         >
           <FileDown className="w-3 h-3" />
           <span className="hidden lg:inline">SITREP</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSourcesModalOpen(true)}
+          title="Trusted API Sources & Optional Keys"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#38BDF8] flex items-center gap-1 transition-colors"
+        >
+          <KeyRound className="w-3 h-3" />
+          <span className="hidden lg:inline">APIS</span>
         </button>
 
         <button
@@ -203,6 +214,16 @@ export const TopCommandBar = memo(function TopCommandBar() {
         >
           <FileDown className="w-3 h-3" />
           <span className="hidden lg:inline">SITREP</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSourcesModalOpen(true)}
+          title="Trusted API Sources & Optional Keys"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#38BDF8] flex items-center gap-1 transition-colors"
+        >
+          <KeyRound className="w-3 h-3" />
+          <span className="hidden lg:inline">APIS</span>
         </button>
 
         <button

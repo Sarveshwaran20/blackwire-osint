@@ -1,10 +1,13 @@
 import { memo, useMemo } from 'react';
 import {
+  Box,
   Compass,
   Eye,
+  Flame,
   Globe2,
   Grid3X3,
   Layers,
+  LocateFixed,
   Map as MapIcon,
   Minus,
   MoonStar,
@@ -22,6 +25,12 @@ export const MapCameraControls = memo(function MapCameraControls() {
   const toggleProjection = useOsintStore((s) => s.toggleProjection);
   const showTerminator = useOsintStore((s) => s.showTerminator);
   const toggleTerminator = useOsintStore((s) => s.toggleTerminator);
+  const showHeatmap = useOsintStore((s) => s.showHeatmap);
+  const toggleHeatmap = useOsintStore((s) => s.toggleHeatmap);
+  const show3D = useOsintStore((s) => s.show3D);
+  const toggle3D = useOsintStore((s) => s.toggle3D);
+  const autoRecenter = useOsintStore((s) => s.autoRecenter);
+  const toggleAutoRecenter = useOsintStore((s) => s.toggleAutoRecenter);
   const showGridOverlay = useOsintStore((s) => s.showGridOverlay);
   const toggleGridOverlay = useOsintStore((s) => s.toggleGridOverlay);
   const showVignette = useOsintStore((s) => s.showVignette);
@@ -115,6 +124,33 @@ export const MapCameraControls = memo(function MapCameraControls() {
 
             <button
               type="button"
+              onClick={toggleHeatmap}
+              title="Toggle Global Traffic Density Heatmap"
+              className={`flex items-center justify-center w-7 h-7 transition-colors ${
+                showHeatmap
+                  ? 'text-[#E5484D] bg-white/[0.06]'
+                  : 'text-[#64768A] hover:text-[#D8E2EC]'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggle3D}
+              title="3D Blueprint Flying Airspace View (V)"
+              className={`flex flex-col items-center justify-center w-7 h-7 transition-colors ${
+                show3D
+                  ? 'text-[#00E5FF] bg-[#00E5FF]/15'
+                  : 'text-[#64768A] hover:text-[#D8E2EC]'
+              }`}
+            >
+              <Box className="w-3 h-3" />
+              <span className="font-mono-tac text-[7px] leading-none mt-0.5">3D</span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleGridOverlay}
               title="Toggle Coordinate Grid"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
@@ -191,6 +227,25 @@ export const MapCameraControls = memo(function MapCameraControls() {
               className="flex items-center justify-center w-7 h-7 text-[#64768A] hover:text-[#D8E2EC] transition-colors"
             >
               <Compass className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleAutoRecenter}
+              title={
+                autoRecenter
+                  ? 'Auto-Recenter ACTIVE (8s idle returns to target/global) [A]'
+                  : 'Enable Auto-Recenter Map on Idle (A)'
+              }
+              className={`relative flex items-center justify-center w-7 h-7 transition-colors ${
+                autoRecenter
+                  ? 'text-[#00D084] bg-[#00D084]/12'
+                  : 'text-[#64768A] hover:text-[#D8E2EC]'
+              }`}
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              {autoRecenter && (
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#00D084]" />
+              )}
             </button>
             <button
               type="button"

@@ -1,11 +1,25 @@
 import { useEffect } from 'react';
 import { useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
-import { advanceAviationFleet, aviationFeedAdapter } from './aviationFeed';
+import {
+  advanceAviationFleet,
+  aviationFeedAdapter,
+  onAviationBackgroundMerge,
+  resetAviationCache,
+  setAviationFocusPoint,
+} from './aviationFeed';
 import { cameraFeedAdapter } from './cameraFeed';
-import { advanceMaritimeFleet, maritimeFeedAdapter } from './maritimeFeed';
+import {
+  advanceMaritimeFleet,
+  maritimeFeedAdapter,
+  resetMaritimeCache,
+} from './maritimeFeed';
 import { buildOsintTickerEvents, osintEventsFeedAdapter } from './osintEventsFeed';
-import { propagateSatellitesAt, satelliteFeedAdapter } from './satelliteFeed';
+import {
+  propagateSatellitesAt,
+  resetSatelliteCache,
+  satelliteFeedAdapter,
+} from './satelliteFeed';
 import { seismicFeedAdapter } from './seismicFeed';
 
 const INITIAL_RECON_WATCHPOINTS: TrackedEntity[] = [
@@ -69,21 +83,27 @@ const INITIAL_RECON_WATCHPOINTS: TrackedEntity[] = [
   },
 ];
 
+let manualRefreshCallback: (() => Promise<void>) | null = null;
+
+export async function triggerLiveFeedReconnect(): Promise<void> {
+  resetAviationCache();
+  resetSatelliteCache();
+  resetMaritimeCache();
+  if (manualRefreshCallback) {
+    await manualRefreshCallback();
+  }
+}
+
 export function useFeedEngine() {
   useEffect(() => {
     const store = useOsintStore.getState();
 
-    // 1. Immediate deterministic hydration so map is rich on frame 1
-    const initAv = aviationFeedAdapter.generateFallbackData();
-    const initSat = satelliteFeedAdapter.generateFallbackData();
-    const initMar = maritimeFeedAdapter.generateFallbackData();
+    // Seed non-synthetic / verified structural layers immediately;
+    // Aviation, Satellites, and Maritime stay empty until real live APIs respond (zero fake names).
     const initSeis = seismicFeedAdapter.generateFallbackData();
     const initCyber = osintEventsFeedAdapter.generateFallbackData();
     const initCams = cameraFeedAdapter.generateFallbackData();
 
-    store.setLayerEntities('aviation', initAv);
-    store.setLayerEntities('satellites', initSat);
-    store.setLayerEntities('maritime', initMar);
     store.setLayerEntities('seismic', initSeis);
     store.setLayerEntities('cyber', initCyber);
     store.setLayerEntities('cameras', initCams);
@@ -93,12 +113,27 @@ export function useFeedEngine() {
     store.setEvents(buildOsintTickerEvents(initCyber, initSeis));
     store.pushSnapshot();
 
-    // 2. Async live fetchers (fail silently to SIM)
     let cancelled = false;
+
+    onAviationBackgroundMerge((avRes) => {
+      if (cancelled) return;
+      const st = useOsintStore.getState();
+      if (st.playbackIndex !== null) return;
+      st.setLayerEntities('aviation', avRes.items);
+      st.updateFeedHealth('aviation', {
+        status: avRes.source,
+        latencyMs: avRes.latencyMs,
+        lastUpdated: Date.now(),
+        entityCount: avRes.items.length,
+        message: avRes.message,
+      });
+    });
 
     async function refreshLiveFeeds() {
       const s = useOsintStore.getState();
       if (s.playbackIndex !== null) return;
+
+      setAviationFocusPoint(s.viewport.lat, s.viewport.lon);
 
       const [seisRes, satRes, avRes, marRes, osintRes, camRes] = await Promise.all([
         seismicFeedAdapter.fetchLive(),
@@ -115,12 +150,24 @@ export function useFeedEngine() {
       const eventsNeedUpdate =
         current.entitiesByLayer.cyber !== osintRes.items ||
         current.entitiesByLayer.seismic !== seisRes.items;
-      if (current.entitiesByLayer.seismic !== seisRes.items) current.setLayerEntities('seismic', seisRes.items);
-      if (current.entitiesByLayer.satellites !== satRes.items) current.setLayerEntities('satellites', satRes.items);
-      if (current.entitiesByLayer.aviation !== avRes.items) current.setLayerEntities('aviation', avRes.items);
-      if (current.entitiesByLayer.maritime !== marRes.items) current.setLayerEntities('maritime', marRes.items);
-      if (current.entitiesByLayer.cyber !== osintRes.items) current.setLayerEntities('cyber', osintRes.items);
-      if (current.entitiesByLayer.cameras !== camRes.items) current.setLayerEntities('cameras', camRes.items);
+      if (current.entitiesByLayer.seismic !== seisRes.items) {
+        current.setLayerEntities('seismic', seisRes.items);
+      }
+      if (current.entitiesByLayer.satellites !== satRes.items) {
+        current.setLayerEntities('satellites', satRes.items);
+      }
+      if (current.entitiesByLayer.aviation !== avRes.items) {
+        current.setLayerEntities('aviation', avRes.items);
+      }
+      if (current.entitiesByLayer.maritime !== marRes.items) {
+        current.setLayerEntities('maritime', marRes.items);
+      }
+      if (current.entitiesByLayer.cyber !== osintRes.items) {
+        current.setLayerEntities('cyber', osintRes.items);
+      }
+      if (current.entitiesByLayer.cameras !== camRes.items) {
+        current.setLayerEntities('cameras', camRes.items);
+      }
       if (eventsNeedUpdate) {
         current.setEvents(buildOsintTickerEvents(osintRes.items, seisRes.items));
       }
@@ -170,23 +217,30 @@ export function useFeedEngine() {
       });
     }
 
+    manualRefreshCallback = refreshLiveFeeds;
     void refreshLiveFeeds();
 
-    // Smooth real-time kinematic tick every 2.2s (SGP4 satellites + dead-reckoning aircraft/vessels)
+    // Smooth real-time kinematic tick every 2.8s (SGP4 on live NORAD TLEs + short extrapolation on live fixes)
     let tickCount = 0;
     const motionTimer = window.setInterval(() => {
       if (document.hidden) return;
       const s = useOsintStore.getState();
-      if (s.playbackIndex !== null) return; // Frozen during historical snapshot scrub
+      if (s.playbackIndex !== null) return;
 
       tickCount++;
       const nextSat = propagateSatellitesAt(new Date());
-      const nextAv = advanceAviationFleet(s.entitiesByLayer.aviation, 2.2);
+      const nextAv = advanceAviationFleet(s.entitiesByLayer.aviation, 2.8);
       const nextMar = advanceMaritimeFleet(s.entitiesByLayer.maritime);
 
-      s.setLayerEntities('satellites', nextSat);
-      s.setLayerEntities('aviation', nextAv);
-      s.setLayerEntities('maritime', nextMar);
+      if (nextSat.length > 0 || s.entitiesByLayer.satellites.length > 0) {
+        s.setLayerEntities('satellites', nextSat);
+      }
+      if (nextAv.length > 0) {
+        s.setLayerEntities('aviation', nextAv);
+      }
+      if (nextMar.length > 0) {
+        s.setLayerEntities('maritime', nextMar);
+      }
 
       if (tickCount % 3 === 0) {
         s.pushSnapshot();
@@ -200,6 +254,8 @@ export function useFeedEngine() {
 
     return () => {
       cancelled = true;
+      manualRefreshCallback = null;
+      onAviationBackgroundMerge(null);
       window.clearInterval(motionTimer);
       window.clearInterval(liveRefreshTimer);
     };

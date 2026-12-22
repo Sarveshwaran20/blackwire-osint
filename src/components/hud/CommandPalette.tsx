@@ -26,7 +26,7 @@ interface PaletteItem {
 export function CommandPalette() {
   const open = useOsintStore((s) => s.commandPaletteOpen);
   const setOpen = useOsintStore((s) => s.setCommandPaletteOpen);
-  const entitiesByLayer = useOsintStore((s) => s.entitiesByLayer);
+  const entitiesByLayer = useOsintStore((s) => (s.commandPaletteOpen ? s.entitiesByLayer : null));
   const flyTo = useOsintStore((s) => s.flyTo);
   const selectEntity = useOsintStore((s) => s.selectEntity);
   const toggleLayer = useOsintStore((s) => s.toggleLayer);
@@ -50,6 +50,7 @@ export function CommandPalette() {
   }, [open]);
 
   const items = useMemo<PaletteItem[]>(() => {
+    if (!open || !entitiesByLayer) return [];
     const q = query.trim();
     const qLower = q.toLowerCase();
     const results: PaletteItem[] = [];

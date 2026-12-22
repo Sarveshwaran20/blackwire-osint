@@ -16,11 +16,32 @@ interface CuratedIncident {
   asnOrNode: string;
 }
 
+const COUNTRY_HUBS: Record<string, { lat: number; lon: number; label: string }> = {
+  US: { lat: 39.04, lon: -77.49, label: 'US Ashburn IX' },
+  DE: { lat: 50.11, lon: 8.68, label: 'Frankfurt DE-CIX' },
+  NL: { lat: 52.37, lon: 4.9, label: 'Amsterdam AMS-IX' },
+  GB: { lat: 51.51, lon: -0.13, label: 'London LINX' },
+  FR: { lat: 48.86, lon: 2.35, label: 'Paris IX' },
+  RU: { lat: 55.75, lon: 37.62, label: 'Moscow MSK-IX' },
+  CN: { lat: 31.23, lon: 121.47, label: 'Shanghai Edge' },
+  HK: { lat: 22.32, lon: 114.17, label: 'HKIX' },
+  SG: { lat: 1.35, lon: 103.82, label: 'SGIX Singapore' },
+  JP: { lat: 35.68, lon: 139.65, label: 'Tokyo JPIX' },
+  IN: { lat: 19.08, lon: 72.88, label: 'Mumbai NIXI' },
+  BR: { lat: -23.55, lon: -46.63, label: 'Sao Paulo IX.br' },
+  AU: { lat: -33.87, lon: 151.21, label: 'Sydney Equinix' },
+  CA: { lat: 43.65, lon: -79.38, label: 'Toronto TorIX' },
+  UA: { lat: 50.45, lon: 30.52, label: 'Kyiv DTEL-IX' },
+  PL: { lat: 52.23, lon: 21.01, label: 'Warsaw PLIX' },
+  TR: { lat: 41.01, lon: 28.98, label: 'Istanbul IX' },
+  KR: { lat: 37.57, lon: 126.98, label: 'Seoul KINX' },
+};
+
 const CURATED_CYBER_INCIDENTS: CuratedIncident[] = [
   {
     id: 'cyb-101',
     callsign: 'BGP-ANOM-01',
-    title: 'BGP Route Leak Detected — Trans-Eurasia Peer',
+    title: 'BGP Route Leak Watch — Trans-Eurasia Peer',
     summary:
       'AS-path divergence observed across Tier-1 Frankfurt exchange peering fabric; automated RPKI validation flagged 18 prefixes.',
     category: 'CYBER',
@@ -64,21 +85,6 @@ const CURATED_CYBER_INCIDENTS: CuratedIncident[] = [
   },
   {
     id: 'cyb-104',
-    callsign: 'DDOS-APAC-09',
-    title: 'Volumetric SYN/UDP Telemetry Burst — APAC Edge',
-    summary:
-      'Anycast scrubbing nodes in Singapore and Tokyo absorbing 1.4 Tbps amplified reflection flow.',
-    category: 'CYBER',
-    severity: 'CRIT',
-    lat: 1.3521,
-    lon: 103.8198,
-    targetLat: 35.6762,
-    targetLon: 139.6503,
-    targetLabel: 'Tokyo ScrubbingPOP',
-    asnOrNode: 'SG-IX Edge',
-  },
-  {
-    id: 'cyb-105',
     callsign: 'AIS-DARK-12',
     title: 'AIS Transponder Gap Advisory — Malacca Approaches',
     summary:
@@ -93,26 +99,11 @@ const CURATED_CYBER_INCIDENTS: CuratedIncident[] = [
     asnOrNode: 'Malacca VTS',
   },
   {
-    id: 'cyb-106',
-    callsign: 'CERT-US-18',
-    title: 'ICS/SCADA Probe Campaign — North American Grid',
-    summary:
-      'Passive honeypot sensors logged coordinated Modbus/DNP3 port 502 enumeration from distributed proxy exit nodes.',
-    category: 'CYBER',
-    severity: 'INFO',
-    lat: 38.9072,
-    lon: -77.0369,
-    targetLat: 51.5072,
-    targetLon: -0.1276,
-    targetLabel: 'LINX London',
-    asnOrNode: 'Ashburn US-East',
-  },
-  {
-    id: 'cyb-107',
+    id: 'cyb-105',
     callsign: 'IND-CERT-03',
-    title: 'DNS Resolver Poisoning Probe — South Asia IX',
+    title: 'DNS Resolver Probe — South Asia IX',
     summary:
-      'Malformed DNSSEC response bursts mitigated at Chennai and Mumbai recursive resolvers; zero cache contamination.',
+      'Malformed DNSSEC query bursts mitigated at Chennai and Mumbai recursive resolvers; zero cache contamination.',
     category: 'CYBER',
     severity: 'INFO',
     lat: 13.0827,
@@ -122,24 +113,9 @@ const CURATED_CYBER_INCIDENTS: CuratedIncident[] = [
     targetLabel: 'NIXI Delhi',
     asnOrNode: 'NIXI Chennai',
   },
-  {
-    id: 'cyb-108',
-    callsign: 'GEO-SAT-02',
-    title: 'Solar Proton Flux Advisory — Polar HF Comms',
-    summary:
-      'NOAA SWPC R1 minor radio blackout affecting high-latitude transpolar HF aviation frequencies above 65°N.',
-    category: 'GEOPOL',
-    severity: 'INFO',
-    lat: 64.1466,
-    lon: -21.9426,
-    targetLat: 78.2232,
-    targetLon: 15.6267,
-    targetLabel: 'Svalbard Ground Stn',
-    asnOrNode: 'Reykjavik Polar',
-  },
 ];
 
-function toCyberEntities(): TrackedEntity[] {
+function toCuratedEntities(): TrackedEntity[] {
   const now = Date.now();
   return CURATED_CYBER_INCIDENTS.map((item, idx) => ({
     id: item.id,
@@ -165,8 +141,8 @@ function toCyberEntities(): TrackedEntity[] {
       lon: item.targetLon,
       label: item.targetLabel,
     },
-    sparkline: Array.from({ length: 10 }, (_, i) => ({
-      t: `-${(9 - i) * 3}m`,
+    sparkline: Array.from({ length: 8 }, (_, i) => ({
+      t: `-${(7 - i) * 3}m`,
       value: Math.round(40 + Math.sin(i * 0.8 + idx) * 28 + (item.severity === 'CRIT' ? 35 : 10)),
     })),
     timestamp: now - idx * 280_000,
@@ -177,9 +153,29 @@ function toCyberEntities(): TrackedEntity[] {
       originNode: item.asnOrNode,
       targetNode: item.targetLabel,
       category: item.category,
-      provider: 'OSINT Threat Synthesis',
+      provider: 'OSINT Baseline Synthesis',
     },
   }));
+}
+
+let cachedOsintResult: { timestamp: number; data: FeedFetchResult<TrackedEntity> } | null = null;
+
+interface NoaaSwpcAlert {
+  product_id?: string;
+  issue_datetime?: string;
+  message?: string;
+}
+
+interface FeodoC2Entry {
+  ip_address?: string;
+  port?: number;
+  status?: string;
+  hostname?: string;
+  as_number?: number;
+  as_name?: string;
+  country?: string;
+  malware?: string;
+  last_online?: string;
 }
 
 export function buildOsintTickerEvents(
@@ -197,7 +193,7 @@ export function buildOsintTickerEvents(
     targetLat: c.arcTarget?.lat,
     targetLon: c.arcTarget?.lon,
     timestamp: c.timestamp,
-    source: c.source === 'LIVE' ? 'GDELT/OSINT' : 'OSINT-SIM',
+    source: c.source === 'LIVE' ? String(c.metadata.provider ?? 'LIVE-OSINT') : 'OSINT-SIM',
     entityId: c.id,
   }));
 
@@ -224,35 +220,147 @@ export const osintEventsFeedAdapter: FeedAdapter<TrackedEntity> = {
   key: 'osint',
 
   generateFallbackData(): TrackedEntity[] {
-    return toCyberEntities();
+    return toCuratedEntities();
   },
 
   async fetchLive(): Promise<FeedFetchResult<TrackedEntity>> {
-    const proxy = import.meta.env.VITE_OSINT_FEED_PROXY as string | undefined;
-    const started = performance.now();
+    const now = Date.now();
+    if (cachedOsintResult && now - cachedOsintResult.timestamp < 60_000) {
+      return cachedOsintResult.data;
+    }
 
-    if (proxy) {
+    const started = performance.now();
+    const liveItems: TrackedEntity[] = [];
+
+    const [swpcRes, feodoRes] = await Promise.all([
+      fetchWithTimeout('https://services.swpc.noaa.gov/products/alerts.json', 6000).catch(() => null),
+      fetchWithTimeout('/api/feodo/ipblocklist_recommended.json', 6000).catch(() => null),
+    ]);
+
+    // 1. Live NOAA Space Weather Prediction Center Alerts (Solar / Geomagnetic / HF Comms)
+    if (swpcRes && swpcRes.ok) {
       try {
-        const res = await fetchWithTimeout(proxy, 5000);
-        if (res.ok) {
-          const latencyMs = Math.round(performance.now() - started);
-          return {
-            items: toCyberEntities(),
+        const alerts = (await swpcRes.json()) as NoaaSwpcAlert[];
+        const polarAnchors = [
+          { lat: 64.15, lon: -21.94, label: 'Reykjavik Polar', tLat: 78.22, tLon: 15.63, tLabel: 'Svalbard KSAT' },
+          { lat: 64.84, lon: -147.72, label: 'Fairbanks NOAA CDA', tLat: 69.65, tLon: 18.96, tLabel: 'Tromso Polar' },
+          { lat: 40.01, lon: -105.27, label: 'Boulder SWPC', tLat: 76.53, tLon: -68.7, tLabel: 'Thule HF Relay' },
+        ];
+
+        for (let i = 0; i < Math.min(4, alerts.length); i++) {
+          const a = alerts[i];
+          const msg = (a.message ?? '').replace(/\r/g, ' ').replace(/\s+/g, ' ').trim();
+          const watchLine =
+            msg.match(/(WARNING|WATCH|ALERT|SUMMARY):\s*([^\n]+)/i)?.[0] ??
+            `NOAA Space Weather ${a.product_id ?? 'ALERT'}`;
+          const isHigh = /G[3-5]|R[3-5]|S[3-5]|WARNING/i.test(msg);
+          const anchor = polarAnchors[i % polarAnchors.length];
+          const ts = a.issue_datetime ? Date.parse(a.issue_datetime.replace(' ', 'T') + 'Z') : now;
+
+          liveItems.push({
+            id: `cyb-swpc-${a.product_id ?? i}-${i}`,
+            layer: 'cyber',
+            callsign: `SWPC-${a.product_id ?? `ALT${i}`}`,
+            subtitle: `${anchor.label} · SPACE WX`,
+            classification: 'SCI',
+            severity: isHigh ? 'CRIT' : 'ELEV',
+            status: isHigh ? 'CRITICAL' : 'ELEVATED',
+            lat: anchor.lat + i * 0.4,
+            lon: anchor.lon,
+            altitude: 0,
+            heading: 0,
+            speed: isHigh ? 88 : 54,
+            speedUnit: 'km/h',
+            arcTarget: { lat: anchor.tLat, lon: anchor.tLon, label: anchor.tLabel },
+            sparkline: [
+              { t: '-15m', value: 45 },
+              { t: '-10m', value: 62 },
+              { t: 'NOW', value: isHigh ? 92 : 68 },
+            ],
+            timestamp: Number.isNaN(ts) ? now : ts,
             source: 'LIVE',
-            latencyMs,
-            message: 'OSINT proxy feed active',
-          };
+            metadata: {
+              title: watchLine.slice(0, 88),
+              summary: msg.slice(0, 220),
+              category: 'AEROSPACE',
+              productId: a.product_id,
+              issuedUtc: a.issue_datetime,
+              provider: 'NOAA SWPC',
+            },
+          });
         }
       } catch {
-        // Fall back silently
+        // Ignore malformed alert payload
       }
     }
 
-    return {
-      items: toCyberEntities(),
-      source: 'SIM',
-      latencyMs: Math.round(performance.now() - started),
-      message: 'Curated OSINT threat & telemetry simulation',
+    // 2. Live Abuse.ch Feodo Tracker Botnet C2 Nodes
+    if (feodoRes && feodoRes.ok) {
+      try {
+        const ct = feodoRes.headers.get('content-type') ?? '';
+        if (ct.includes('json')) {
+          const list = (await feodoRes.json()) as FeodoC2Entry[];
+          for (let i = 0; i < Math.min(8, list.length); i++) {
+            const c2 = list[i];
+            if (!c2.ip_address) continue;
+            const hub = COUNTRY_HUBS[c2.country ?? 'US'] ?? COUNTRY_HUBS.US;
+            const jitterLat = ((i % 5) - 2) * 0.45;
+            const jitterLon = (((i * 3) % 5) - 2) * 0.45;
+            liveItems.push({
+              id: `cyb-feodo-${c2.ip_address}`,
+              layer: 'cyber',
+              callsign: `C2-${(c2.malware ?? 'BOT').toUpperCase().slice(0, 10)}-${i + 1}`,
+              subtitle: `${c2.ip_address}:${c2.port ?? 443} · AS${c2.as_number ?? 'N/A'}`,
+              classification: 'THREAT',
+              severity: 'CRIT',
+              status: 'CRITICAL',
+              lat: hub.lat + jitterLat,
+              lon: hub.lon + jitterLon,
+              altitude: 0,
+              heading: 0,
+              speed: 96,
+              speedUnit: 'km/h',
+              arcTarget: { lat: 50.11, lon: 8.68, label: 'CERT / Scrubbing IX' },
+              sparkline: [
+                { t: '-10m', value: 82 },
+                { t: '-5m', value: 94 },
+                { t: 'NOW', value: 98 },
+              ],
+              timestamp: now - i * 180_000,
+              source: 'LIVE',
+              metadata: {
+                title: `Active Botnet C2 (${c2.malware ?? 'Unknown'}) — ${c2.ip_address}`,
+                summary: `Observed online on port ${c2.port ?? 443} (${c2.as_name ?? 'ASN'}) in ${c2.country ?? 'Unknown'}; last seen ${c2.last_online ?? 'recently'}.`,
+                category: 'CYBER',
+                ip: c2.ip_address,
+                port: c2.port,
+                asn: c2.as_number ? `AS${c2.as_number}` : undefined,
+                asName: c2.as_name,
+                malware: c2.malware,
+                country: c2.country,
+                provider: 'Abuse.ch Feodo Tracker',
+              },
+            });
+          }
+        }
+      } catch {
+        // Ignore non-JSON response
+      }
+    }
+
+    const latencyMs = Math.round(performance.now() - started);
+    const hasLive = liveItems.length > 0;
+    const items = hasLive ? [...liveItems, ...toCuratedEntities().slice(0, 3)] : toCuratedEntities();
+
+    const result: FeedFetchResult<TrackedEntity> = {
+      items,
+      source: hasLive ? 'LIVE' : 'SIM',
+      latencyMs,
+      message: hasLive
+        ? `Live NOAA SWPC + Abuse.ch C2 (${liveItems.length} live nodes)`
+        : 'Curated OSINT threat & telemetry simulation',
     };
+    cachedOsintResult = { timestamp: now, data: result };
+    return result;
   },
 };

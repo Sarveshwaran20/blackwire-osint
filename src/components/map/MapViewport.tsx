@@ -12,6 +12,10 @@ import {
 } from '../../utils/geo';
 import { registerTacticalMapIcons } from './mapIcons';
 import { CARTO_DARK_STYLE_URL, FALLBACK_DARK_STYLE } from './mapStyles';
+import {
+  createBlueprint3dLayer,
+  type Blueprint3dLayerController,
+} from './blueprint3dLayer';
 
 const INTERACTIVE_LAYERS = [
   'entities-aviation',
@@ -30,6 +34,61 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
+const BLUEPRINT_WORLD_TINT_FC: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-180, -85],
+            [180, -85],
+            [180, 85],
+            [-180, 85],
+            [-180, -85],
+          ],
+        ],
+      },
+    },
+  ],
+};
+
+function buildBlueprintGridGeoJSON(): GeoJSON.FeatureCollection {
+  const features: GeoJSON.Feature[] = [];
+  for (let lon = -180; lon <= 180; lon += 10) {
+    features.push({
+      type: 'Feature',
+      properties: { major: lon % 30 === 0 },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [lon, -82],
+          [lon, 82],
+        ],
+      },
+    });
+  }
+  for (let lat = -80; lat <= 80; lat += 10) {
+    features.push({
+      type: 'Feature',
+      properties: { major: lat % 30 === 0 },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [-180, lat],
+          [180, lat],
+        ],
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+const BLUEPRINT_GRID_FC = buildBlueprintGridGeoJSON();
+
 function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
   registerTacticalMapIcons(map);
 
@@ -47,7 +106,29 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
   addSourceIfMissing('arcs-source');
   addSourceIfMissing('vectors-source');
   addSourceIfMissing('seismic-source');
+  addSourceIfMissing('telemetry-3d-source');
+  if (!map.getSource('blueprint-tint-source')) {
+    map.addSource('blueprint-tint-source', {
+      type: 'geojson',
+      data: BLUEPRINT_WORLD_TINT_FC,
+    });
+  }
+  if (!map.getSource('blueprint-grid-source')) {
+    map.addSource('blueprint-grid-source', {
+      type: 'geojson',
+      data: BLUEPRINT_GRID_FC,
+    });
+  }
   addSourceIfMissing('entities-source');
+  if (!map.getSource('terrain-dem')) {
+    map.addSource('terrain-dem', {
+      type: 'raster-dem',
+      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+      encoding: 'terrarium',
+      tileSize: 256,
+      maxzoom: 15,
+    });
+  }
   if (!map.getSource('cameras-source')) {
     map.addSource('cameras-source', {
       type: 'geojson',
@@ -58,6 +139,82 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     });
   }
   addSourceIfMissing('selected-source');
+
+  if (!map.getLayer('blueprint-tint-fill')) {
+    map.addLayer({
+      id: 'blueprint-tint-fill',
+      type: 'fill',
+      source: 'blueprint-tint-source',
+      layout: { visibility: 'none' },
+      paint: {
+        'fill-color': '#042240',
+        'fill-opacity': 0.36,
+      },
+    });
+  }
+
+  if (!map.getLayer('blueprint-grid-line')) {
+    map.addLayer({
+      id: 'blueprint-grid-line',
+      type: 'line',
+      source: 'blueprint-grid-source',
+      layout: { visibility: 'none' },
+      paint: {
+        'line-color': ['case', ['==', ['get', 'major'], true], '#157AC0', '#0A4470'],
+        'line-width': ['case', ['==', ['get', 'major'], true], 1.0, 0.55],
+        'line-opacity': ['case', ['==', ['get', 'major'], true], 0.55, 0.36],
+      },
+    });
+  }
+
+  if (!map.getLayer('terrain-hillshade')) {
+    map.addLayer({
+      id: 'terrain-hillshade',
+      type: 'hillshade',
+      source: 'terrain-dem',
+      layout: { visibility: 'none' },
+      paint: {
+        'hillshade-shadow-color': '#020B17',
+        'hillshade-highlight-color': '#00D4FF',
+        'hillshade-accent-color': '#0077B6',
+        'hillshade-exaggeration': 0.65,
+      },
+    });
+  }
+
+  if (map.getSource('protomaps') && !map.getLayer('buildings-3d')) {
+    map.addLayer({
+      id: 'buildings-3d',
+      type: 'fill-extrusion',
+      source: 'protomaps',
+      'source-layer': 'buildings',
+      minzoom: 12.5,
+      layout: { visibility: 'none' },
+      paint: {
+        'fill-extrusion-color': '#0B355C',
+        'fill-extrusion-height': ['coalesce', ['get', 'height'], 22],
+        'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
+        'fill-extrusion-opacity': 0.88,
+        'fill-extrusion-vertical-gradient': true,
+      },
+    });
+  }
+
+  if (!map.getLayer('telemetry-3d-extrusions')) {
+    map.addLayer({
+      id: 'telemetry-3d-extrusions',
+      type: 'fill-extrusion',
+      source: 'telemetry-3d-source',
+      layout: { visibility: 'none' },
+      paint: {
+        'fill-extrusion-color': ['coalesce', ['get', 'color'], '#38BDF8'],
+        'fill-extrusion-height': ['coalesce', ['get', 'height'], 80000],
+        'fill-extrusion-base': 0,
+        'fill-extrusion-opacity': 0.72,
+        'fill-extrusion-vertical-gradient': true,
+      },
+    });
+  }
 
   if (!map.getLayer('terminator-fill')) {
     map.addLayer({
@@ -231,6 +388,38 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
         'circle-opacity': 0.92,
         'circle-stroke-width': 1.5,
         'circle-stroke-color': '#05080D',
+      },
+    });
+  }
+
+  if (!map.getLayer('entities-heatmap')) {
+    map.addLayer({
+      id: 'entities-heatmap',
+      type: 'heatmap',
+      source: 'entities-source',
+      layout: {
+        visibility: 'none',
+      },
+      paint: {
+        'heatmap-weight': 0.85,
+        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 1, 0.7, 6, 2.2],
+        'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 1, 14, 5, 22, 9, 30],
+        'heatmap-opacity': 0.72,
+        'heatmap-color': [
+          'interpolate',
+          ['linear'],
+          ['heatmap-density'],
+          0,
+          'rgba(0, 0, 0, 0)',
+          0.2,
+          'rgba(56, 189, 248, 0.45)',
+          0.45,
+          'rgba(0, 208, 132, 0.7)',
+          0.7,
+          'rgba(229, 159, 40, 0.85)',
+          1,
+          'rgba(229, 72, 77, 0.95)',
+        ],
       },
     });
   }
@@ -425,11 +614,16 @@ export function MapViewport() {
   const styleReadyRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
   const activeLayersRef = useRef<string[]>([]);
+  const blueprint3dRef = useRef<Blueprint3dLayerController | null>(null);
   const [styleReadyTick, setStyleReadyTick] = useState(0);
 
   const projection = useOsintStore((s) => s.projection);
   const showTerminator = useOsintStore((s) => s.showTerminator);
+  const showHeatmap = useOsintStore((s) => s.showHeatmap);
+  const show3D = useOsintStore((s) => s.show3D);
+  const autoRecenter = useOsintStore((s) => s.autoRecenter);
   const showTrails = useOsintStore((s) => s.showTrails);
+  const prevShow3DRef = useRef(false);
   const layers = useOsintStore((s) => s.layers);
   const filters = useOsintStore((s) => s.filters);
   const entitiesByLayer = useOsintStore((s) => s.entitiesByLayer);
@@ -460,8 +654,9 @@ export function MapViewport() {
         if (lid === 'aviation') {
           if (e.altitude * 3.28084 < filters.minAviationAltFt) continue;
           const role = e.metadata.aircraftRole as string | undefined;
+          if (filters.aviationFilter === 'CIVIL' && role !== 'CIVIL') continue;
           if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
-          if (filters.aviationFilter === 'MIL' && role !== 'MIL' && role !== 'DRONE') continue;
+          if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
         }
         out.push(e);
       }
@@ -521,6 +716,12 @@ export function MapViewport() {
     const onStyleReady = () => {
       styleReadyRef.current = true;
       ensureOverlaySourcesAndLayers(map);
+      if (!blueprint3dRef.current) {
+        blueprint3dRef.current = createBlueprint3dLayer(map);
+      }
+      if (!map.getLayer('blueprint-3d-flight')) {
+        map.addLayer(blueprint3dRef.current.layer);
+      }
       activeLayersRef.current = INTERACTIVE_LAYERS.filter((id) => Boolean(map.getLayer(id)));
       try {
         const proj = useOsintStore.getState().projection;
@@ -600,6 +801,9 @@ export function MapViewport() {
         pitch: map.getPitch(),
         bearing: map.getBearing(),
       });
+      if (useOsintStore.getState().show3D && blueprint3dRef.current) {
+        map.triggerRepaint();
+      }
     });
 
     map.on('click', (e) => {
@@ -670,6 +874,143 @@ export function MapViewport() {
     }
   }, [projection, styleReadyTick]);
 
+  // Toggle WebGL entity density heatmap layer
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current || !map.getLayer('entities-heatmap')) return;
+    map.setLayoutProperty(
+      'entities-heatmap',
+      'visibility',
+      showHeatmap ? 'visible' : 'none'
+    );
+  }, [showHeatmap, styleReadyTick]);
+
+  // Toggle 3D Blueprint Mode (CAD grid, terrain relief, 3D buildings, 3D flying aircraft & tethers)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const vis = show3D ? 'visible' : 'none';
+    for (const lid of [
+      'blueprint-tint-fill',
+      'blueprint-grid-line',
+      'terrain-hillshade',
+      'buildings-3d',
+      'telemetry-3d-extrusions',
+    ]) {
+      if (map.getLayer(lid)) {
+        map.setLayoutProperty(lid, 'visibility', vis);
+      }
+    }
+
+    // Dim flat 2D aviation & satellite stickers in 3D Blueprint mode while preserving click hit-testing
+    for (const flatId of ['entities-aviation', 'entities-satellites']) {
+      if (map.getLayer(flatId)) {
+        map.setPaintProperty(flatId, 'icon-opacity', show3D ? 0.02 : 1);
+      }
+    }
+
+    try {
+      if (show3D && map.getSource('terrain-dem')) {
+        map.setTerrain({ source: 'terrain-dem', exaggeration: 1.85 });
+      } else {
+        map.setTerrain(null);
+      }
+    } catch {
+      // Ignore terrain projection transition limits
+    }
+
+    if (prevShow3DRef.current !== show3D) {
+      prevShow3DRef.current = show3D;
+      map.easeTo({
+        pitch: show3D ? 58 : 0,
+        bearing: show3D ? -18 : 0,
+        duration: 800,
+      });
+    }
+  }, [show3D, styleReadyTick]);
+
+  // Sync 3D Volumetric Extrusion Geometry + Custom WebGL 3D Flying Planes when 3D Mode is enabled
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const aircraft: TrackedEntity[] = [];
+    const satellites: TrackedEntity[] = [];
+    if (show3D) {
+      for (const e of visibleMovingEntities) {
+        if (e.layer === 'aviation') aircraft.push(e);
+        else if (e.layer === 'satellites') satellites.push(e);
+      }
+    }
+
+    blueprint3dRef.current?.updateData({
+      enabled: show3D,
+      aircraft,
+      satellites,
+      selectedId: selectedEntityId,
+    });
+
+    const src = map.getSource('telemetry-3d-source') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+
+    if (!show3D) {
+      src.setData(EMPTY_FC);
+      return;
+    }
+
+    const features: GeoJSON.Feature[] = [];
+
+    for (const e of visibleStaticEntities) {
+      if (e.layer === 'seismic') {
+        const mag = e.magnitude ?? 3.5;
+        const color =
+          e.severity === 'CRIT'
+            ? '#FF3B5C'
+            : e.severity === 'ELEV'
+              ? '#FFB020'
+              : '#FACC15';
+        features.push({
+          type: 'Feature',
+          properties: {
+            color,
+            height: Math.round(mag * 55_000),
+          },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [generateCircleRing(e.lon, e.lat, 14 + mag * 4, 12)],
+          },
+        });
+      } else if (e.layer === 'cyber') {
+        const color =
+          e.severity === 'CRIT'
+            ? '#FF3B5C'
+            : e.severity === 'ELEV'
+              ? '#FFB020'
+              : '#00E5FF';
+        features.push({
+          type: 'Feature',
+          properties: {
+            color,
+            height: e.severity === 'CRIT' ? 240_000 : 140_000,
+          },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [generateCircleRing(e.lon, e.lat, 18, 8)],
+          },
+        });
+      }
+    }
+
+    src.setData({ type: 'FeatureCollection', features });
+  }, [
+    show3D,
+    visibleStaticEntities,
+    visibleMovingEntities,
+    selectedEntityId,
+    styleReadyTick,
+  ]);
+
   // Handle programmatic camera fly-to
   useEffect(() => {
     const map = mapRef.current;
@@ -683,6 +1024,67 @@ export function MapViewport() {
       essential: true,
     });
   }, [flyTarget]);
+
+  // Auto-Recenter Watchdog: smoothly returns to selected target or Global center after 8s idle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !autoRecenter || !styleReadyRef.current) return;
+
+    let idleTimer = 0;
+
+    const scheduleRecenter = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        const st = useOsintStore.getState();
+        if (!st.autoRecenter || map.isMoving()) return;
+
+        let targetLat = 20;
+        let targetLon = 15;
+        let targetZoom = 1.85;
+        let foundTarget = false;
+
+        if (st.selectedEntityId) {
+          for (const list of Object.values(st.entitiesByLayer)) {
+            const ent = list.find((e) => e.id === st.selectedEntityId);
+            if (ent) {
+              targetLat = ent.lat;
+              targetLon = ent.lon;
+              targetZoom = Math.max(4.5, map.getZoom());
+              foundTarget = true;
+              break;
+            }
+          }
+        }
+
+        const c = map.getCenter();
+        const distDeg = Math.hypot(c.lat - targetLat, c.lng - targetLon);
+        const zoomDiff = Math.abs(map.getZoom() - targetZoom);
+
+        if ((foundTarget && distDeg > 0.15) || (!foundTarget && (distDeg > 4 || zoomDiff > 0.45))) {
+          map.flyTo({
+            center: [targetLon, targetLat],
+            zoom: foundTarget ? targetZoom : 1.85,
+            pitch: st.show3D ? 58 : 0,
+            bearing: st.show3D ? -18 : 0,
+            duration: 1100,
+            essential: true,
+          });
+        }
+      }, 8000);
+    };
+
+    map.on('moveend', scheduleRecenter);
+    map.on('dragend', scheduleRecenter);
+    map.on('zoomend', scheduleRecenter);
+    scheduleRecenter();
+
+    return () => {
+      window.clearTimeout(idleTimer);
+      map.off('moveend', scheduleRecenter);
+      map.off('dragend', scheduleRecenter);
+      map.off('zoomend', scheduleRecenter);
+    };
+  }, [autoRecenter, styleReadyTick]);
 
   // Sync Solar Day/Night Terminator every 30s or when toggled
   useEffect(() => {

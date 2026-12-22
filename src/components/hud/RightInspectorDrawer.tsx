@@ -42,6 +42,9 @@ const TargetSparkline = lazy(() =>
 const VehicleClassifierPanel = lazy(() =>
   import('./VehicleClassifierPanel').then((m) => ({ default: m.VehicleClassifierPanel }))
 );
+const FlightDirectoryPanel = lazy(() =>
+  import('./FlightDirectoryPanel').then((m) => ({ default: m.FlightDirectoryPanel }))
+);
 
 function severityTextClass(sev: SeverityLevel): string {
   if (sev === 'CRIT') return 'text-[#E5484D] border-[#E5484D]/40';
@@ -287,6 +290,7 @@ export function RightInspectorDrawer() {
             [
               { id: 'inspector', label: 'TARGET' },
               { id: 'feed', label: 'FEED' },
+              { id: 'air', label: 'AIR' },
               { id: 'cams', label: 'CAMS' },
               { id: 'vehicle', label: 'VEH-ML' },
               { id: 'recon', label: 'RECON' },
@@ -298,7 +302,7 @@ export function RightInspectorDrawer() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveDrawerTab(tab.id)}
-                className={`px-2 py-2 font-mono-tac text-[10px] tracking-[0.1em] border-b-2 transition-colors ${
+                className={`px-1.5 py-2 font-mono-tac text-[9.5px] tracking-[0.06em] border-b-2 transition-colors ${
                   active
                     ? 'border-[#00D084] text-[#D8E2EC]'
                     : 'border-transparent text-[#64768A] hover:text-[#D8E2EC]'
@@ -895,6 +899,18 @@ export function RightInspectorDrawer() {
           </div>
         )}
 
+        {activeDrawerTab === 'air' && (
+          <Suspense
+            fallback={
+              <div className="py-10 text-center font-mono-tac text-[10px] text-[#64768A]">
+                LOADING AIRSPACE DIRECTORY...
+              </div>
+            }
+          >
+            <FlightDirectoryPanel />
+          </Suspense>
+        )}
+
         {activeDrawerTab === 'vehicle' && (
           <Suspense
             fallback={
@@ -990,6 +1006,26 @@ export function RightInspectorDrawer() {
                     <div className="text-[#8FA1B5]">
                       {item.asn} · {item.org}
                     </div>
+                    {item.rdap?.created && (
+                      <div className="text-[8px] text-[#64768A]">
+                        REG {item.rdap.created} · {(item.rdap.status ?? []).slice(0, 2).join(', ')}
+                      </div>
+                    )}
+                    {item.dnsRecords && item.dnsRecords.length > 0 && (
+                      <div className="pt-1 mt-1 border-t border-[#18212C]/80 space-y-0.5">
+                        {item.dnsRecords.slice(0, 6).map((rec, rIdx) => (
+                          <div
+                            key={`${rec.type}-${rIdx}`}
+                            className="flex items-start justify-between gap-2 text-[8px]"
+                          >
+                            <span className="text-[#38BDF8] shrink-0">{rec.type}</span>
+                            <span className="text-[#8FA1B5] text-right truncate max-w-[180px]">
+                              {rec.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))
               )}

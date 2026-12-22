@@ -175,7 +175,7 @@ export async function runReconLookup(rawQuery: string): Promise<ReconResult> {
     };
   }
 
-  // 3. Domain lookup (DNS-over-HTTPS + RDAP + IP geolocation)
+  // 3. Domain lookup (Multi-type DNS-over-HTTPS A/AAAA/MX/TXT/NS/DMARC + RDAP + IP geolocation)
   const cleanDomain = query.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
   if (DOMAIN_REGEX.test(cleanDomain)) {
     const dnsRecords: Array<{ type: string; value: string }> = [];
@@ -183,28 +183,57 @@ export async function runReconLookup(rawQuery: string): Promise<ReconResult> {
     let rdapInfo: ReconResult['rdap'];
     let liveSource: 'LIVE' | 'SIM' = 'SIM';
 
-    try {
-      const dnsRes = await fetchWithTimeout(
-        `https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=A`,
-        5000
-      );
-      if (dnsRes.ok) {
-        const dnsJson = (await dnsRes.json()) as {
-          Answer?: Array<{ type: number; data: string }>;
-        };
-        for (const ans of dnsJson.Answer ?? []) {
-          if (ans.type === 1) {
-            dnsRecords.push({ type: 'A', value: ans.data });
-            if (!resolvedIp) resolvedIp = ans.data;
-          } else if (ans.type === 5) {
-            dnsRecords.push({ type: 'CNAME', value: ans.data });
-          }
-        }
-        if (dnsRecords.length > 0) liveSource = 'LIVE';
+    const queryDoh = async (name: string, type: string) => {
+      try {
+        const r = await fetchWithTimeout(
+          `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
+          4500
+        );
+        if (!r.ok) return [];
+        const j = (await r.json()) as { Answer?: Array<{ type: number; data: string }> };
+        return j.Answer ?? [];
+      } catch {
+        return [];
       }
-    } catch {
-      // Fallback below
+    };
+
+    const [aAns, aaaaAns, mxAns, nsAns, txtAns, dmarcAns] = await Promise.all([
+      queryDoh(cleanDomain, 'A'),
+      queryDoh(cleanDomain, 'AAAA'),
+      queryDoh(cleanDomain, 'MX'),
+      queryDoh(cleanDomain, 'NS'),
+      queryDoh(cleanDomain, 'TXT'),
+      queryDoh(`_dmarc.${cleanDomain}`, 'TXT'),
+    ]);
+
+    for (const ans of aAns) {
+      if (ans.type === 1) {
+        dnsRecords.push({ type: 'A', value: ans.data });
+        if (!resolvedIp) resolvedIp = ans.data;
+      } else if (ans.type === 5) {
+        dnsRecords.push({ type: 'CNAME', value: ans.data });
+      }
     }
+    for (const ans of aaaaAns.slice(0, 2)) {
+      if (ans.type === 28) dnsRecords.push({ type: 'AAAA', value: ans.data });
+    }
+    for (const ans of mxAns.slice(0, 3)) {
+      if (ans.type === 15) dnsRecords.push({ type: 'MX', value: ans.data });
+    }
+    for (const ans of nsAns.slice(0, 3)) {
+      if (ans.type === 2) dnsRecords.push({ type: 'NS', value: ans.data });
+    }
+    for (const ans of txtAns) {
+      if (ans.type === 16 && /v=spf1/i.test(ans.data)) {
+        dnsRecords.push({ type: 'SPF', value: ans.data.replace(/^"|"$/g, '').slice(0, 96) });
+      }
+    }
+    for (const ans of dmarcAns.slice(0, 1)) {
+      if (ans.type === 16) {
+        dnsRecords.push({ type: 'DMARC', value: ans.data.replace(/^"|"$/g, '').slice(0, 96) });
+      }
+    }
+    if (dnsRecords.length > 0) liveSource = 'LIVE';
 
     try {
       const rdapRes = await fetchWithTimeout(

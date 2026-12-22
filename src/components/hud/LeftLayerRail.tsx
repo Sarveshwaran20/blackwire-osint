@@ -28,6 +28,7 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
   const setLeftRailOpen = useOsintStore((s) => s.setLeftRailOpen);
   const layers = useOsintStore((s) => s.layers);
   const toggleLayer = useOsintStore((s) => s.toggleLayer);
+  const applyOpMode = useOsintStore((s) => s.applyOpMode);
   const layerCounts = useOsintStore(
     useShallow((s) => ({
       aviation: s.entitiesByLayer.aviation.length,
@@ -90,6 +91,28 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-3.5">
+        {/* Quick Mission Profile Presets */}
+        <div className="grid grid-cols-4 gap-1 font-mono-tac text-[8px]">
+          {(
+            [
+              { id: 'ALL', label: 'ALL' },
+              { id: 'AIRSPACE', label: 'AIR' },
+              { id: 'MARITIME', label: 'SEA' },
+              { id: 'CYBER', label: 'CYBER' },
+            ] as const
+          ).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => applyOpMode(p.id)}
+              title={`Focus ${p.id} Mission Layers`}
+              className="py-1 rounded-[2px] border border-[#18212C] bg-[#06090D] hover:border-[#00D084]/60 text-[#8FA1B5] hover:text-[#00D084] transition-colors"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
         {/* Flat Tactical Layer List */}
         <div className="divide-y divide-[#18212C]/70">
           {LAYER_META.map((layer) => {
@@ -207,12 +230,13 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
               <span className="text-[#64768A]">AIRCRAFT FILTER</span>
               <span className="text-[#38BDF8]">{filters.aviationFilter}</span>
             </div>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-4 gap-1">
               {(
                 [
-                  { id: 'ALL', label: 'ALL AIR', color: '#38BDF8' },
-                  { id: 'MIL', label: 'MIL+UAV', color: '#FFB020' },
-                  { id: 'DRONE', label: 'DRONES', color: '#FF4D6D' },
+                  { id: 'ALL', label: 'ALL', color: '#38BDF8' },
+                  { id: 'CIVIL', label: 'COMM', color: '#00D084' },
+                  { id: 'MIL', label: 'MIL', color: '#FFB020' },
+                  { id: 'DRONE', label: 'UAV', color: '#FF4D6D' },
                 ] as const
               ).map((opt) => {
                 const active = filters.aviationFilter === opt.id;

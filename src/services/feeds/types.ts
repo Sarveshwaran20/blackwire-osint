@@ -2,7 +2,7 @@ import type { FeedKey } from '../../types/osint';
 
 export interface FeedFetchResult<T> {
   items: T[];
-  source: 'LIVE' | 'SIM';
+  source: 'LIVE' | 'DEGRADED' | 'SIM' | 'ERROR';
   latencyMs: number;
   message?: string;
 }

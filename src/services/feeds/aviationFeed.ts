@@ -1,3 +1,4 @@
+import { getTrustedApiKeys } from '../apiConfig';
 import type { EntityClassification, TrackedEntity } from '../../types/osint';
 import { destinationPoint } from '../../utils/geo';
 import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './types';
@@ -5,9 +6,31 @@ import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './type
 export type AircraftRole = 'CIVIL' | 'MIL' | 'DRONE';
 
 const OPENSKY_PROXY_URL = '/api/opensky/states/all?extended=1';
-const ADSB_LOL_MIL_URL = '/api/adsb-lol/mil';
-const ADSB_LOL_LADD_URL = '/api/adsb-lol/ladd';
-const ADSB_FI_MIL_URL = '/api/adsb-fi/mil';
+const OPENSKY_AUTH_URL =
+  '/api/opensky-auth/auth/realms/opensky-network/protocol/openid-connect/token';
+const ADSB_LOL_BASE = '/api/adsb-lol';
+const ADSB_FI_BASE = '/api/adsb-fi';
+const AIRLABS_FLIGHTS_URL = '/api/airlabs/flights';
+
+// Major global airspace hubs queried in ~1.5s via adsb.fi + adsb.lol so real commercial traffic
+// appears immediately even while OpenSky's global dump is still downloading or rate-limited.
+const GLOBAL_ADSB_HUBS: ReadonlyArray<{
+  name: string;
+  lat: number;
+  lon: number;
+  distNm: number;
+  source: 'fi' | 'lol';
+}> = [
+  { name: 'Iberia/Lisbon', lat: 39.2, lon: -7.5, distNm: 250, source: 'lol' },
+  { name: 'London/UK', lat: 51.5, lon: -0.5, distNm: 250, source: 'fi' },
+  { name: 'Frankfurt/EU', lat: 50.0, lon: 8.6, distNm: 250, source: 'lol' },
+  { name: 'NewYork/USEast', lat: 40.7, lon: -74.0, distNm: 250, source: 'fi' },
+  { name: 'LosAngeles/USWest', lat: 34.0, lon: -118.2, distNm: 250, source: 'lol' },
+  { name: 'Dubai/Gulf', lat: 25.2, lon: 55.3, distNm: 250, source: 'fi' },
+  { name: 'Mumbai/India', lat: 19.1, lon: 72.9, distNm: 250, source: 'lol' },
+  { name: 'Singapore/SEA', lat: 1.4, lon: 103.9, distNm: 250, source: 'fi' },
+  { name: 'Tokyo/EastAsia', lat: 35.6, lon: 139.8, distNm: 250, source: 'lol' },
+];
 
 const UAV_TYPE_CODES = new Set([
   'RQ4',
@@ -40,7 +63,6 @@ const MIL_TYPE_CODES = new Set([
   'K35R',
   'KC46',
   'KC135',
-  'A330',
   'A400',
   'E3CF',
   'E3TF',
@@ -128,44 +150,13 @@ function classifyAircraftRole(params: {
   return 'CIVIL';
 }
 
-interface CorridorSpec {
-  prefix: string;
-  airline: string;
-  role: AircraftRole;
-  aircraftType: string;
-  lat1: number;
-  lon1: number;
-  lat2: number;
-  lon2: number;
-  count: number;
-  altRangeM: [number, number];
-  speedRangeKts: [number, number];
-}
-
-const FALLBACK_CORRIDORS: CorridorSpec[] = [
-  { prefix: 'BAW', airline: 'British Airways', role: 'CIVIL', aircraftType: 'B77W', lat1: 51.47, lon1: -0.45, lat2: 40.64, lon2: -73.78, count: 48, altRangeM: [10200, 11800], speedRangeKts: [460, 515] },
-  { prefix: 'DLH', airline: 'Lufthansa', role: 'CIVIL', aircraftType: 'A359', lat1: 50.03, lon1: 8.57, lat2: 25.25, lon2: 55.36, count: 42, altRangeM: [9800, 11600], speedRangeKts: [455, 505] },
-  { prefix: 'UAE', airline: 'Emirates', role: 'CIVIL', aircraftType: 'A388', lat1: 25.25, lon1: 55.36, lat2: 1.36, lon2: 103.99, count: 44, altRangeM: [10600, 12100], speedRangeKts: [470, 520] },
-  { prefix: 'AIC', airline: 'Air India', role: 'CIVIL', aircraftType: 'B788', lat1: 28.55, lon1: 77.1, lat2: 19.08, lon2: 72.87, count: 36, altRangeM: [8800, 11000], speedRangeKts: [420, 480] },
-  { prefix: 'IGO', airline: 'IndiGo', role: 'CIVIL', aircraftType: 'A20N', lat1: 28.55, lon1: 77.1, lat2: 12.95, lon2: 77.67, count: 40, altRangeM: [8500, 11200], speedRangeKts: [410, 470] },
-  { prefix: 'SIA', airline: 'Singapore Airlines', role: 'CIVIL', aircraftType: 'A359', lat1: 1.36, lon1: 103.99, lat2: 35.55, lon2: 139.78, count: 38, altRangeM: [10400, 12200], speedRangeKts: [465, 515] },
-  { prefix: 'UAL', airline: 'United Airlines', role: 'CIVIL', aircraftType: 'B739', lat1: 37.62, lon1: -122.38, lat2: 40.64, lon2: -73.78, count: 65, altRangeM: [9900, 11900], speedRangeKts: [450, 510] },
-  { prefix: 'DAL', airline: 'Delta Air Lines', role: 'CIVIL', aircraftType: 'A321', lat1: 33.64, lon1: -84.42, lat2: 47.45, lon2: -122.31, count: 55, altRangeM: [9600, 11600], speedRangeKts: [445, 495] },
-  { prefix: 'ANA', airline: 'All Nippon Airways', role: 'CIVIL', aircraftType: 'B789', lat1: 35.55, lon1: 139.78, lat2: 37.62, lon2: -122.38, count: 34, altRangeM: [10400, 12000], speedRangeKts: [470, 525] },
-  { prefix: 'QFA', airline: 'Qantas', role: 'CIVIL', aircraftType: 'B789', lat1: -33.94, lon1: 151.18, lat2: 1.36, lon2: 103.99, count: 28, altRangeM: [10500, 12100], speedRangeKts: [465, 510] },
-  { prefix: 'TAM', airline: 'LATAM Airlines', role: 'CIVIL', aircraftType: 'A320', lat1: -23.43, lon1: -46.47, lat2: 25.79, lon2: -80.29, count: 28, altRangeM: [10100, 11600], speedRangeKts: [450, 500] },
-  { prefix: 'RCH', airline: 'USAF Air Mobility Command', role: 'MIL', aircraftType: 'C17', lat1: 49.44, lon1: 7.6, lat2: 25.11, lon2: 51.31, count: 24, altRangeM: [8200, 10600], speedRangeKts: [395, 445] },
-  { prefix: 'LAGR', airline: 'NATO Aerial Refueling', role: 'MIL', aircraftType: 'K35R', lat1: 52.4, lon1: 14.5, lat2: 44.2, lon2: 26.8, count: 16, altRangeM: [7500, 9500], speedRangeKts: [380, 425] },
-  { prefix: 'FORTE', airline: 'High-Altitude ISR UAV', role: 'DRONE', aircraftType: 'RQ4', lat1: 37.4, lon1: 14.9, lat2: 43.2, lon2: 34.4, count: 12, altRangeM: [15800, 17800], speedRangeKts: [305, 345] },
-  { prefix: 'REAPER', airline: 'Tactical MALE UAV', role: 'DRONE', aircraftType: 'MQ9', lat1: 24.5, lon1: 46.8, lat2: 14.2, lon2: 49.1, count: 10, altRangeM: [6800, 9200], speedRangeKts: [185, 225] },
-];
-
 interface AdsbAircraftRaw {
   hex?: string;
   flight?: string;
   r?: string;
   t?: string;
   desc?: string;
+  ownOp?: string;
   dbFlags?: number;
   alt_baro?: number | 'ground';
   alt_geom?: number;
@@ -179,100 +170,74 @@ interface AdsbAircraftRaw {
   lon?: number;
 }
 
-let cachedLiveResult: { timestamp: number; data: FeedFetchResult<TrackedEntity> } | null = null;
-let rateLimitedUntil = 0;
-let simFleet: TrackedEntity[] = [];
-
-function bearingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const p1 = (lat1 * Math.PI) / 180;
-  const p2 = (lat2 * Math.PI) / 180;
-  const dl = ((lon2 - lon1) * Math.PI) / 180;
-  const y = Math.sin(dl) * Math.cos(p2);
-  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+interface AirLabsFlightRaw {
+  hex?: string;
+  reg_number?: string;
+  flag?: string;
+  lat?: number;
+  lng?: number;
+  alt?: number;
+  dir?: number;
+  speed?: number;
+  v_speed?: number;
+  squawk?: string;
+  flight_number?: string;
+  flight_icao?: string;
+  flight_iata?: string;
+  dep_icao?: string;
+  dep_iata?: string;
+  arr_icao?: string;
+  arr_iata?: string;
+  airline_icao?: string;
+  airline_iata?: string;
+  aircraft_icao?: string;
+  status?: string;
 }
 
-function createSimFleet(): TrackedEntity[] {
-  const now = Date.now();
-  const list: TrackedEntity[] = [];
-  let seq = 1000;
+type OpenSkyStateRow = [
+  string,
+  string | null,
+  string,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  boolean,
+  number | null,
+  number | null,
+  number | null,
+  number[] | null,
+  number | null,
+  string | null,
+  boolean | null,
+  number | null,
+  number | null,
+];
 
-  for (const corridor of FALLBACK_CORRIDORS) {
-    for (let i = 0; i < corridor.count; i++) {
-      seq++;
-      const frac = (i + 0.25) / corridor.count;
-      const reverse = i % 2 === 1;
-      const startLat = reverse ? corridor.lat2 : corridor.lat1;
-      const startLon = reverse ? corridor.lon2 : corridor.lon1;
-      const endLat = reverse ? corridor.lat1 : corridor.lat2;
-      const endLon = reverse ? corridor.lon1 : corridor.lon2;
+let cachedLiveResult: { timestamp: number; data: FeedFetchResult<TrackedEntity> } | null = null;
+let cachedOpenSkyStates: { timestamp: number; states: OpenSkyStateRow[] } | null = null;
+let openSkyInFlight: Promise<OpenSkyStateRow[] | null> | null = null;
+let openSkyRateLimitedUntil = 0;
+let openSkyTokenCache: { token: string; expiresAt: number; credKey: string } | null = null;
+let asyncMergeListener: ((res: FeedFetchResult<TrackedEntity>) => void) | null = null;
+let focusPoint: { lat: number; lon: number } = { lat: 38.7, lon: -9.1 };
 
-      const latJitter = Math.sin(seq * 1.7) * 3.4;
-      const lonJitter = Math.cos(seq * 2.3) * 4.2;
-      const lat = Math.max(-72, Math.min(72, startLat + (endLat - startLat) * frac + latJitter));
-      const lon = startLon + (endLon - startLon) * frac + lonJitter;
-      const heading = bearingDeg(lat, lon, endLat, endLon);
-
-      const altM = Math.round(
-        corridor.altRangeM[0] +
-          ((seq * 197) % 100) * 0.01 * (corridor.altRangeM[1] - corridor.altRangeM[0])
-      );
-      const speedKts = Math.round(
-        corridor.speedRangeKts[0] +
-          ((seq * 131) % 100) * 0.01 * (corridor.speedRangeKts[1] - corridor.speedRangeKts[0])
-      );
-
-      const backHeading = (heading + 180) % 360;
-      const trail: Array<[number, number]> | undefined =
-        corridor.role !== 'CIVIL'
-          ? [
-              destinationPoint(lat, lon, backHeading, 90),
-              destinationPoint(lat, lon, backHeading, 45),
-              [lon, lat],
-            ]
-          : undefined;
-
-      const flightNum = 100 + ((seq * 17) % 8900);
-      const hex = (corridor.role === 'CIVIL' ? 0x400000 + seq : 0xae0000 + seq).toString(16);
-      const classification: EntityClassification =
-        corridor.role === 'DRONE' ? 'GOV' : corridor.role === 'MIL' ? 'MIL' : 'CIVIL';
-
-      list.push({
-        id: `ac-sim-${seq}`,
-        layer: 'aviation',
-        callsign: `${corridor.prefix}${flightNum}`,
-        subtitle: `${corridor.airline} · ${corridor.aircraftType} (${corridor.role})`,
-        classification,
-        severity: corridor.role === 'DRONE' ? 'CRIT' : corridor.role === 'MIL' ? 'ELEV' : 'INFO',
-        status: corridor.role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
-        lat,
-        lon,
-        altitude: altM,
-        heading: Math.round(heading),
-        speed: speedKts,
-        speedUnit: 'kts',
-        trail,
-        sparkline: Array.from({ length: 8 }, (_, idx) => ({
-          t: `-${(7 - idx) * 2}m`,
-          value: Math.round((altM * 3.28084) / 100 + Math.sin(idx * 0.5 + seq) * 4),
-        })),
-        timestamp: now,
-        source: 'SIM',
-        metadata: {
-          icao24: hex,
-          aircraftRole: corridor.role,
-          aircraftType: corridor.aircraftType,
-          operator: corridor.airline,
-          squawk: corridor.role === 'CIVIL' ? '2000' : '4412',
-          baroAltitudeM: altM,
-          velocityKts: speedKts,
-          provider: 'Global Corridor Sim',
-        },
-      });
-    }
+export function setAviationFocusPoint(lat: number, lon: number) {
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    focusPoint = { lat, lon };
   }
+}
 
-  return list;
+export function onAviationBackgroundMerge(cb: ((res: FeedFetchResult<TrackedEntity>) => void) | null) {
+  asyncMergeListener = cb;
+}
+
+export function resetAviationCache() {
+  cachedLiveResult = null;
+  cachedOpenSkyStates = null;
+  openSkyRateLimitedUntil = 0;
+  openSkyTokenCache = null;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -281,32 +246,38 @@ export function advanceAviationFleet(
   current: TrackedEntity[],
   dtSeconds = 2.2
 ): TrackedEntity[] {
+  if (current.length === 0) return current;
   const now = Date.now();
   const out = new Array<TrackedEntity>(current.length);
 
   for (let i = 0; i < current.length; i++) {
     const ac = current[i];
-    if (ac.status === 'STATIONARY') {
+    if (ac.status === 'STATIONARY' || ac.speed < 15) {
+      out[i] = ac;
+      continue;
+    }
+
+    // Clamp kinematic extrapolation max age to 90s since last real transponder fix
+    if (now - ac.timestamp > 90_000) {
       out[i] = ac;
       continue;
     }
 
     const kmPerSec = (ac.speed * 1.852) / 3600;
-    const distKm = Math.max(0.08, kmPerSec * dtSeconds * 3.2);
+    const distKm = Math.max(0.05, kmPerSec * dtSeconds);
     const radHdg = ac.heading * DEG_TO_RAD;
     const dLat = (distKm * Math.cos(radHdg)) / 111.32;
     const cosLat = Math.max(0.18, Math.cos(ac.lat * DEG_TO_RAD));
     const dLon = (distKm * Math.sin(radHdg)) / (111.32 * cosLat);
 
     let newLat = ac.lat + dLat;
-    if (newLat > 78) newLat = -74;
-    else if (newLat < -78) newLat = 74;
+    if (newLat > 78) newLat = 78;
+    else if (newLat < -78) newLat = -78;
 
     let newLon = ac.lon + dLon;
     if (newLon > 180) newLon -= 360;
     else if (newLon < -180) newLon += 360;
 
-    // Preserve breadcrumb trails on MIL / DRONE / already-trailed entities cleanly
     let nextTrail = ac.trail;
     if (ac.trail && ac.metadata.aircraftRole !== 'CIVIL') {
       nextTrail = [...ac.trail.slice(-12), [newLon, newLat]];
@@ -317,7 +288,6 @@ export function advanceAviationFleet(
       lat: newLat,
       lon: newLon,
       trail: nextTrail,
-      timestamp: now,
     };
   }
 
@@ -336,272 +306,475 @@ async function fetchJsonSafe(url: string, timeoutMs = 8000): Promise<unknown | n
   }
 }
 
+function extractAdsbArray(raw: unknown): AdsbAircraftRaw[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const obj = raw as { ac?: AdsbAircraftRaw[]; aircraft?: AdsbAircraftRaw[] };
+  if (Array.isArray(obj.ac)) return obj.ac;
+  if (Array.isArray(obj.aircraft)) return obj.aircraft;
+  return [];
+}
+
+async function getOpenSkyBearerToken(): Promise<string | null> {
+  const { openskyClientId, openskyClientSecret } = getTrustedApiKeys();
+  if (!openskyClientId || !openskyClientSecret) return null;
+
+  const credKey = `${openskyClientId}:${openskyClientSecret}`;
+  const now = Date.now();
+  if (
+    openSkyTokenCache &&
+    openSkyTokenCache.credKey === credKey &&
+    now < openSkyTokenCache.expiresAt - 30_000
+  ) {
+    return openSkyTokenCache.token;
+  }
+
+  try {
+    const body = new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: openskyClientId,
+      client_secret: openskyClientSecret,
+    });
+    const res = await fetchWithTimeout(OPENSKY_AUTH_URL, 8000, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!json.access_token) return null;
+    openSkyTokenCache = {
+      token: json.access_token,
+      expiresAt: now + (json.expires_in ?? 1800) * 1000,
+      credKey,
+    };
+    return json.access_token;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOpenSkyStates(): Promise<OpenSkyStateRow[] | null> {
+  const now = Date.now();
+  if (cachedOpenSkyStates && now - cachedOpenSkyStates.timestamp < 55_000) {
+    return cachedOpenSkyStates.states;
+  }
+  if (now < openSkyRateLimitedUntil) {
+    return cachedOpenSkyStates?.states ?? null;
+  }
+  if (openSkyInFlight) {
+    return openSkyInFlight;
+  }
+
+  openSkyInFlight = (async () => {
+    try {
+      const token = await getOpenSkyBearerToken();
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetchWithTimeout(OPENSKY_PROXY_URL, 26_000, { headers });
+      if (res.status === 429) {
+        openSkyRateLimitedUntil = Date.now() + 120_000;
+        return cachedOpenSkyStates?.states ?? null;
+      }
+      if (!res.ok) return cachedOpenSkyStates?.states ?? null;
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.includes('json')) return cachedOpenSkyStates?.states ?? null;
+      const json = (await res.json()) as { states?: OpenSkyStateRow[] };
+      const states = Array.isArray(json.states) ? json.states : [];
+      if (states.length > 0) {
+        cachedOpenSkyStates = { timestamp: Date.now(), states };
+      }
+      return states;
+    } catch {
+      return cachedOpenSkyStates?.states ?? null;
+    } finally {
+      openSkyInFlight = null;
+    }
+  })();
+
+  return openSkyInFlight;
+}
+
+function buildMergedAircraftMap(params: {
+  openSkyStates: OpenSkyStateRow[];
+  adsbBatches: Array<{ items: AdsbAircraftRaw[]; isMilFeed: boolean; provider: string }>;
+  airLabsFlights: AirLabsFlightRaw[];
+  now: number;
+}): TrackedEntity[] {
+  const { openSkyStates, adsbBatches, airLabsFlights, now } = params;
+  const byHex = new Map<string, TrackedEntity>();
+
+  // 1. Ingest OpenSky global airborne state vectors
+  for (let i = 0; i < openSkyStates.length; i++) {
+    const s = openSkyStates[i];
+    const hex = (s[0] ?? '').toLowerCase().trim();
+    const lon = s[5];
+    const lat = s[6];
+    const onGround = Boolean(s[8]);
+    if (!hex || onGround || lon === null || lat === null) continue;
+
+    const rawCallsign = (s[1] ?? '').trim();
+    const callsign = rawCallsign || `ICAO-${hex.toUpperCase()}`;
+    const altM = Math.max(50, Math.round(s[7] ?? s[13] ?? 8500));
+    const speedKts = Math.round((s[9] ?? 190) * 1.94384);
+    const heading = Math.round(s[10] ?? 0);
+    const openSkyCategory = typeof s[17] === 'number' ? s[17] : null;
+    const role = classifyAircraftRole({
+      hex,
+      callsign,
+      openSkyCategory,
+    });
+
+    const classification: EntityClassification =
+      role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
+
+    const back = (heading + 180) % 360;
+    const trail =
+      role !== 'CIVIL'
+        ? [
+            destinationPoint(lat, lon, back, 70),
+            destinationPoint(lat, lon, back, 35),
+            [lon, lat] as [number, number],
+          ]
+        : undefined;
+
+    byHex.set(hex, {
+      id: `ac-${hex}`,
+      layer: 'aviation',
+      callsign,
+      subtitle: `${s[2] || 'Global'} · ${role === 'DRONE' ? 'UAV / DRONE' : role === 'MIL' ? 'MILITARY' : 'OpenSky ADS-B'}`,
+      classification,
+      severity: role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
+      status: role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
+      lat,
+      lon,
+      altitude: altM,
+      heading,
+      speed: speedKts,
+      speedUnit: 'kts',
+      trail,
+      sparkline: [
+        { t: '-6m', value: Math.round((altM * 3.28084) / 100) },
+        { t: '-3m', value: Math.round((altM * 3.28084) / 100) },
+        { t: 'NOW', value: Math.round((altM * 3.28084) / 100) },
+      ],
+      timestamp: now,
+      source: 'LIVE',
+      metadata: {
+        icao24: hex,
+        originCountry: s[2],
+        aircraftRole: role,
+        categoryCode: openSkyCategory ?? undefined,
+        baroAltitudeM: altM,
+        verticalRateMs: s[11] ?? 0,
+        squawk: s[14] ?? 'N/A',
+        provider: 'OpenSky Network',
+      },
+    });
+  }
+
+  // 2. Merge & enrich with adsb.fi & adsb.lol (real registration, ICAO aircraft type, description)
+  for (const batch of adsbBatches) {
+    for (const ac of batch.items) {
+      const hex = (ac.hex ?? '').toLowerCase().trim();
+      if (!hex || ac.lat === undefined || ac.lon === undefined) continue;
+      if (ac.alt_baro === 'ground') continue;
+
+      const existing = byHex.get(hex);
+      const flightTrim = (ac.flight ?? '').trim();
+      const regTrim = (ac.r ?? '').trim();
+      const existingReal =
+        existing?.callsign && !existing.callsign.startsWith('ICAO-')
+          ? existing.callsign
+          : '';
+      const callsign = flightTrim || existingReal || regTrim || `ICAO-${hex.toUpperCase()}`;
+
+      const role = classifyAircraftRole({
+        hex,
+        callsign,
+        typeCode: ac.t,
+        adsbCategory: ac.category,
+        fromMilFeed: batch.isMilFeed,
+        dbFlags: ac.dbFlags,
+      });
+
+      const altFt =
+        typeof ac.alt_baro === 'number'
+          ? ac.alt_baro
+          : typeof ac.alt_geom === 'number'
+            ? ac.alt_geom
+            : undefined;
+      const altM =
+        altFt !== undefined ? Math.max(50, Math.round(altFt * 0.3048)) : existing?.altitude ?? 8200;
+      const speedKts = ac.gs !== undefined ? Math.round(ac.gs) : existing?.speed ?? 380;
+      const heading = ac.track !== undefined ? Math.round(ac.track) : existing?.heading ?? 0;
+
+      const back = (heading + 180) % 360;
+      const trail =
+        existing?.trail ??
+        (role !== 'CIVIL'
+          ? [
+              destinationPoint(ac.lat, ac.lon, back, 75),
+              destinationPoint(ac.lat, ac.lon, back, 38),
+              [ac.lon, ac.lat] as [number, number],
+            ]
+          : undefined);
+
+      const classification: EntityClassification =
+        role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
+
+      const typeLabel = [ac.desc || ac.t, ac.ownOp, regTrim ? `REG ${regTrim}` : undefined]
+        .filter(Boolean)
+        .join(' · ');
+
+      const prevProvider = existing?.metadata.provider as string | undefined;
+      const provider =
+        prevProvider && !prevProvider.includes(batch.provider)
+          ? `${prevProvider} + ${batch.provider}`
+          : prevProvider ?? batch.provider;
+
+      byHex.set(hex, {
+        id: `ac-${hex}`,
+        layer: 'aviation',
+        callsign,
+        subtitle: typeLabel || existing?.subtitle || `${role} · ${batch.provider}`,
+        classification,
+        severity: role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
+        status: role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
+        lat: ac.lat,
+        lon: ac.lon,
+        altitude: altM,
+        heading,
+        speed: speedKts,
+        speedUnit: 'kts',
+        trail,
+        sparkline: existing?.sparkline ?? [
+          { t: '-6m', value: Math.round((altM * 3.28084) / 100) },
+          { t: '-3m', value: Math.round((altM * 3.28084) / 100) },
+          { t: 'NOW', value: Math.round((altM * 3.28084) / 100) },
+        ],
+        timestamp: now,
+        source: 'LIVE',
+        metadata: {
+          ...(existing?.metadata ?? {}),
+          icao24: hex,
+          registration: regTrim || (existing?.metadata.registration as string | undefined),
+          aircraftType: ac.t ?? (existing?.metadata.aircraftType as string | undefined),
+          description: ac.desc ?? (existing?.metadata.description as string | undefined),
+          operator: ac.ownOp ?? (existing?.metadata.operator as string | undefined),
+          aircraftRole: role,
+          adsbCategory: ac.category ?? undefined,
+          squawk: ac.squawk ?? existing?.metadata.squawk ?? 'N/A',
+          baroAltitudeM: altM,
+          velocityKts: speedKts,
+          provider,
+        },
+      });
+    }
+  }
+
+  // 3. Optional AirLabs API enrichment (commercial IATA flight numbers + origin/destination pairs)
+  for (const f of airLabsFlights) {
+    const hex = (f.hex ?? '').toLowerCase().trim();
+    if (!hex || typeof f.lat !== 'number' || typeof f.lng !== 'number') continue;
+    if (f.status === 'landed') continue;
+
+    const existing = byHex.get(hex);
+    const callsign =
+      (f.flight_iata ?? f.flight_icao ?? existing?.callsign ?? f.reg_number ?? '').trim() ||
+      `ICAO-${hex.toUpperCase()}`;
+    const route =
+      f.dep_iata && f.arr_iata ? `${f.dep_iata} -> ${f.arr_iata}` : undefined;
+    const altM = typeof f.alt === 'number' ? Math.max(50, Math.round(f.alt)) : existing?.altitude ?? 9500;
+    const speedKts =
+      typeof f.speed === 'number' ? Math.round(f.speed * 0.539957) : existing?.speed ?? 440;
+    const heading = typeof f.dir === 'number' ? Math.round(f.dir) : existing?.heading ?? 0;
+
+    byHex.set(hex, {
+      id: `ac-${hex}`,
+      layer: 'aviation',
+      callsign,
+      subtitle:
+        [route, f.aircraft_icao, f.reg_number].filter(Boolean).join(' · ') ||
+        existing?.subtitle ||
+        'AirLabs Commercial ADS-B',
+      classification: existing?.classification ?? 'CIVIL',
+      severity: existing?.severity ?? 'INFO',
+      status: existing?.status ?? 'ACTIVE',
+      lat: f.lat,
+      lon: f.lng,
+      altitude: altM,
+      heading,
+      speed: speedKts,
+      speedUnit: 'kts',
+      trail: existing?.trail,
+      sparkline: existing?.sparkline ?? [
+        { t: '-6m', value: Math.round((altM * 3.28084) / 100) },
+        { t: '-3m', value: Math.round((altM * 3.28084) / 100) },
+        { t: 'NOW', value: Math.round((altM * 3.28084) / 100) },
+      ],
+      timestamp: now,
+      source: 'LIVE',
+      metadata: {
+        ...(existing?.metadata ?? {}),
+        icao24: hex,
+        registration: f.reg_number ?? existing?.metadata.registration,
+        aircraftType: f.aircraft_icao ?? existing?.metadata.aircraftType,
+        flightIata: f.flight_iata ?? undefined,
+        flightIcao: f.flight_icao ?? undefined,
+        route,
+        aircraftRole: existing?.metadata.aircraftRole ?? 'CIVIL',
+        squawk: f.squawk ?? existing?.metadata.squawk ?? 'N/A',
+        baroAltitudeM: altM,
+        velocityKts: speedKts,
+        provider: existing ? `${existing.metadata.provider} + AirLabs` : 'AirLabs v9',
+      },
+    });
+  }
+
+  return Array.from(byHex.values());
+}
+
 export const aviationFeedAdapter: FeedAdapter<TrackedEntity> = {
   key: 'aviation',
 
+  // Strict live-source policy: never synthesize made-up flight names or corridors
   generateFallbackData(): TrackedEntity[] {
-    if (simFleet.length === 0) {
-      simFleet = createSimFleet();
-    } else {
-      simFleet = advanceAviationFleet(simFleet, 2.2);
-    }
-    return simFleet;
+    return cachedLiveResult?.data.items ?? [];
   },
 
   async fetchLive(): Promise<FeedFetchResult<TrackedEntity>> {
     const now = Date.now();
-    if (cachedLiveResult && now - cachedLiveResult.timestamp < 25_000) {
-      if (cachedLiveResult.data.source === 'SIM') {
-        const items = this.generateFallbackData();
-        return { ...cachedLiveResult.data, items };
-      }
+    if (cachedLiveResult && now - cachedLiveResult.timestamp < 36_000) {
       return cachedLiveResult.data;
     }
 
     const started = performance.now();
+    const { airlabsApiKey } = getTrustedApiKeys();
 
-    try {
-      // Query global OpenSky + live Military & LADD/Defense ADS-B exchanges in parallel via Vite same-origin proxy
-      const openSkyPromise =
-        now < rateLimitedUntil
-          ? Promise.resolve(null)
-          : fetchWithTimeout(OPENSKY_PROXY_URL, 11000)
-              .then(async (res) => {
-                if (res.status === 429) {
-                  rateLimitedUntil = now + 90_000;
-                  return null;
-                }
-                if (!res.ok) return null;
-                const ct = res.headers.get('content-type') ?? '';
-                if (!ct.includes('json')) return null;
-                return (await res.json()) as {
-                  states?: Array<
-                    [
-                      string,
-                      string | null,
-                      string,
-                      number | null,
-                      number | null,
-                      number | null,
-                      number | null,
-                      number | null,
-                      boolean,
-                      number | null,
-                      number | null,
-                      number | null,
-                      number[] | null,
-                      number | null,
-                      string | null,
-                      boolean | null,
-                      number | null,
-                      number | null,
-                    ]
-                  >;
-                };
-              })
-              .catch(() => null);
+    // Start OpenSky global fetch concurrently (non-blocking if OpenSky is slow, merges on arrival)
+    const openSkyPromise = fetchOpenSkyStates();
 
-      const milLolPromise = fetchJsonSafe(ADSB_LOL_MIL_URL, 7500);
-      const milFiPromise = fetchJsonSafe(ADSB_FI_MIL_URL, 7500);
-      const laddPromise = fetchJsonSafe(ADSB_LOL_LADD_URL, 7500);
+    // Query fast live exchanges + global hubs + active map focus sector (~1.5s response)
+    const hubRequests = GLOBAL_ADSB_HUBS.map((hub) => {
+      const base = hub.source === 'fi' ? ADSB_FI_BASE : ADSB_LOL_BASE;
+      const label = hub.source === 'fi' ? 'adsb.fi' : 'adsb.lol';
+      return fetchJsonSafe(`${base}/lat/${hub.lat}/lon/${hub.lon}/dist/${hub.distNm}`, 7000).then(
+        (raw) => ({ items: extractAdsbArray(raw), isMilFeed: false, provider: label })
+      );
+    });
 
-      const [openSkyJson, milLolRaw, milFiRaw, laddRaw] = await Promise.all([
-        openSkyPromise,
-        milLolPromise,
-        milFiPromise,
-        laddPromise,
-      ]);
+    const viewportFocusPromise = fetchJsonSafe(
+      `${ADSB_LOL_BASE}/lat/${focusPoint.lat.toFixed(2)}/lon/${focusPoint.lon.toFixed(2)}/dist/250`,
+      6500
+    ).then((raw) => ({ items: extractAdsbArray(raw), isMilFeed: false, provider: 'adsb.lol' }));
 
-      const latencyMs = Math.round(performance.now() - started);
-      const byHex = new Map<string, TrackedEntity>();
+    const airLabsPromise = airlabsApiKey
+      ? fetchJsonSafe(`${AIRLABS_FLIGHTS_URL}?api_key=${encodeURIComponent(airlabsApiKey)}`, 9000).then(
+          (raw) => ((raw as { response?: AirLabsFlightRaw[] } | null)?.response ?? [])
+        )
+      : Promise.resolve<AirLabsFlightRaw[]>([]);
 
-      const milLolAc = ((milLolRaw as { ac?: AdsbAircraftRaw[] } | null)?.ac ?? []);
-      const milFiAc = ((milFiRaw as { ac?: AdsbAircraftRaw[] } | null)?.ac ?? []);
-      const laddAc = ((laddRaw as { ac?: AdsbAircraftRaw[] } | null)?.ac ?? []);
+    const fastBatches = await Promise.all([
+      fetchJsonSafe(`${ADSB_FI_BASE}/mil`, 7000).then((raw) => ({
+        items: extractAdsbArray(raw),
+        isMilFeed: true,
+        provider: 'adsb.fi MIL',
+      })),
+      fetchJsonSafe(`${ADSB_LOL_BASE}/mil`, 7000).then((raw) => ({
+        items: extractAdsbArray(raw),
+        isMilFeed: true,
+        provider: 'adsb.lol MIL',
+      })),
+      fetchJsonSafe(`${ADSB_LOL_BASE}/ladd`, 7000).then((raw) => ({
+        items: extractAdsbArray(raw),
+        isMilFeed: false,
+        provider: 'adsb.lol LADD',
+      })),
+      viewportFocusPromise,
+      ...hubRequests,
+    ]);
 
-      // 1. Ingest ALL airborne aircraft from OpenSky Network (no 220 cap!)
-      const states = openSkyJson?.states ?? [];
-      for (let i = 0; i < states.length; i++) {
-        const s = states[i];
-        const hex = (s[0] ?? '').toLowerCase().trim();
-        const lon = s[5];
-        const lat = s[6];
-        const onGround = Boolean(s[8]);
-        if (!hex || onGround || lon === null || lat === null) continue;
+    const airLabsFlights = await airLabsPromise;
 
-        const callsign = (s[1] ?? hex).trim() || hex.toUpperCase();
-        const altM = Math.max(50, Math.round(s[7] ?? s[13] ?? 8500));
-        const speedKts = Math.round((s[9] ?? 190) * 1.94384);
-        const heading = Math.round(s[10] ?? 0);
-        const openSkyCategory = typeof s[17] === 'number' ? s[17] : null;
-        const role = classifyAircraftRole({
-          hex,
-          callsign,
-          openSkyCategory,
-        });
+    // Wait briefly (up to 1.2s) in case cached/fast OpenSky already resolved
+    const quickOpenSky = await Promise.race([
+      openSkyPromise,
+      new Promise<OpenSkyStateRow[] | null>((resolve) =>
+        window.setTimeout(() => resolve(cachedOpenSkyStates?.states ?? null), 1200)
+      ),
+    ]);
 
-        const classification: EntityClassification =
-          role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
-
-        const back = (heading + 180) % 360;
-        const trail =
-          role !== 'CIVIL'
-            ? [
-                destinationPoint(lat, lon, back, 70),
-                destinationPoint(lat, lon, back, 35),
-                [lon, lat] as [number, number],
-              ]
-            : undefined;
-
-        byHex.set(hex, {
-          id: `ac-${hex}`,
-          layer: 'aviation',
-          callsign,
-          subtitle: `${s[2] || 'Global'} · ${role === 'DRONE' ? 'UAV / DRONE' : role === 'MIL' ? 'MILITARY' : 'OpenSky ADS-B'}`,
-          classification,
-          severity: role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
-          status: role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
-          lat,
-          lon,
-          altitude: altM,
-          heading,
-          speed: speedKts,
-          speedUnit: 'kts',
-          trail,
-          sparkline: [
-            { t: '-6m', value: Math.round((altM * 3.28084) / 100) },
-            { t: '-3m', value: Math.round((altM * 3.28084) / 100) },
-            { t: 'NOW', value: Math.round((altM * 3.28084) / 100) },
-          ],
-          timestamp: now,
-          source: 'LIVE',
-          metadata: {
-            icao24: hex,
-            originCountry: s[2],
-            aircraftRole: role,
-            categoryCode: openSkyCategory ?? undefined,
-            baroAltitudeM: altM,
-            verticalRateMs: s[11] ?? 0,
-            squawk: s[14] ?? 'N/A',
-            provider: 'OpenSky Network',
-          },
-        });
-      }
-
-      // 2. Merge & enrich live Military / Defense / Drone tracks from adsb.lol & adsb.fi
-      const upsertAdsbAircraft = (ac: AdsbAircraftRaw, isMilFeed: boolean, providerName: string) => {
-        const hex = (ac.hex ?? '').toLowerCase().trim();
-        if (!hex || ac.lat === undefined || ac.lon === undefined) return;
-        if (ac.alt_baro === 'ground') return;
-
-        const existing = byHex.get(hex);
-        const callsign = (ac.flight ?? existing?.callsign ?? ac.r ?? hex).trim() || hex.toUpperCase();
-        const role = classifyAircraftRole({
-          hex,
-          callsign,
-          typeCode: ac.t,
-          adsbCategory: ac.category,
-          fromMilFeed: isMilFeed,
-          dbFlags: ac.dbFlags,
-        });
-
-        const altFt =
-          typeof ac.alt_baro === 'number'
-            ? ac.alt_baro
-            : typeof ac.alt_geom === 'number'
-              ? ac.alt_geom
-              : undefined;
-        const altM = altFt !== undefined ? Math.max(50, Math.round(altFt * 0.3048)) : existing?.altitude ?? 8200;
-        const speedKts = ac.gs !== undefined ? Math.round(ac.gs) : existing?.speed ?? 380;
-        const heading = ac.track !== undefined ? Math.round(ac.track) : existing?.heading ?? 0;
-
-        const back = (heading + 180) % 360;
-        const trail =
-          existing?.trail ??
-          (role !== 'CIVIL'
-            ? [
-                destinationPoint(ac.lat, ac.lon, back, 75),
-                destinationPoint(ac.lat, ac.lon, back, 38),
-                [ac.lon, ac.lat] as [number, number],
-              ]
-            : undefined);
-
-        const classification: EntityClassification =
-          role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
-
-        const typeLabel = [ac.t, ac.desc, ac.r ? `REG ${ac.r}` : undefined]
-          .filter(Boolean)
-          .join(' · ');
-
-        byHex.set(hex, {
-          id: `ac-${hex}`,
-          layer: 'aviation',
-          callsign,
-          subtitle: typeLabel || `${role} · ${providerName}`,
-          classification,
-          severity: role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
-          status: role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
-          lat: ac.lat,
-          lon: ac.lon,
-          altitude: altM,
-          heading,
-          speed: speedKts,
-          speedUnit: 'kts',
-          trail,
-          sparkline: existing?.sparkline ?? [
-            { t: '-6m', value: Math.round((altM * 3.28084) / 100) },
-            { t: '-3m', value: Math.round((altM * 3.28084) / 100) },
-            { t: 'NOW', value: Math.round((altM * 3.28084) / 100) },
-          ],
-          timestamp: now,
-          source: 'LIVE',
-          metadata: {
-            ...(existing?.metadata ?? {}),
-            icao24: hex,
-            registration: ac.r ?? undefined,
-            aircraftType: ac.t ?? undefined,
-            description: ac.desc ?? undefined,
-            aircraftRole: role,
-            adsbCategory: ac.category ?? undefined,
-            squawk: ac.squawk ?? existing?.metadata.squawk ?? 'N/A',
-            baroAltitudeM: altM,
-            velocityKts: speedKts,
-            provider: existing ? `OpenSky + ${providerName}` : providerName,
-          },
-        });
-      };
-
-      for (const ac of laddAc) upsertAdsbAircraft(ac, false, 'adsb.lol LADD');
-      for (const ac of milFiAc) upsertAdsbAircraft(ac, true, 'adsb.fi MIL');
-      for (const ac of milLolAc) upsertAdsbAircraft(ac, true, 'adsb.lol MIL');
-
-      if (byHex.size > 0) {
-        const items = Array.from(byHex.values());
-        const milCount = items.filter((a) => a.metadata.aircraftRole === 'MIL').length;
-        const droneCount = items.filter((a) => a.metadata.aircraftRole === 'DRONE').length;
-
-        const result: FeedFetchResult<TrackedEntity> = {
-          items,
-          source: 'LIVE',
-          latencyMs,
-          message: `${items.length.toLocaleString()} airborne (${milCount} MIL, ${droneCount} UAV)`,
-        };
-        cachedLiveResult = { timestamp: now, data: result };
-        return result;
-      }
-    } catch {
-      // Fall back cleanly below
-    }
+    const items = buildMergedAircraftMap({
+      openSkyStates: quickOpenSky ?? [],
+      adsbBatches: fastBatches,
+      airLabsFlights,
+      now: Date.now(),
+    });
 
     const latencyMs = Math.round(performance.now() - started);
-    const items = this.generateFallbackData();
-    const fallbackRes: FeedFetchResult<TrackedEntity> = {
-      items,
-      source: 'SIM',
+
+    // If OpenSky is still downloading in the background, merge its 10k+ flights once ready
+    if (!quickOpenSky) {
+      void openSkyPromise.then((fullStates) => {
+        if (!fullStates || fullStates.length === 0) return;
+        const merged = buildMergedAircraftMap({
+          openSkyStates: fullStates,
+          adsbBatches: fastBatches,
+          airLabsFlights,
+          now: Date.now(),
+        });
+        if (merged.length > 0) {
+          const milCount = merged.filter((a) => a.metadata.aircraftRole === 'MIL').length;
+          const droneCount = merged.filter((a) => a.metadata.aircraftRole === 'DRONE').length;
+          const nextRes: FeedFetchResult<TrackedEntity> = {
+            items: merged,
+            source: 'LIVE',
+            latencyMs: Math.round(performance.now() - started),
+            message: `OpenSky + adsb.fi + adsb.lol (${merged.length.toLocaleString()} live · ${milCount} MIL · ${droneCount} UAV)`,
+          };
+          cachedLiveResult = { timestamp: Date.now(), data: nextRes };
+          asyncMergeListener?.(nextRes);
+        }
+      });
+    }
+
+    if (items.length > 0) {
+      const milCount = items.filter((a) => a.metadata.aircraftRole === 'MIL').length;
+      const droneCount = items.filter((a) => a.metadata.aircraftRole === 'DRONE').length;
+      const sourcesList = [
+        quickOpenSky?.length ? 'OpenSky' : null,
+        'adsb.fi',
+        'adsb.lol',
+        airLabsFlights.length ? 'AirLabs' : null,
+      ]
+        .filter(Boolean)
+        .join(' + ');
+
+      const result: FeedFetchResult<TrackedEntity> = {
+        items,
+        source: 'LIVE',
+        latencyMs,
+        message: `${sourcesList} (${items.length.toLocaleString()} live · ${milCount} MIL · ${droneCount} UAV)`,
+      };
+      cachedLiveResult = { timestamp: Date.now(), data: result };
+      return result;
+    }
+
+    if (cachedLiveResult && cachedLiveResult.data.items.length > 0) {
+      return {
+        ...cachedLiveResult.data,
+        source: 'DEGRADED',
+        latencyMs,
+        message: 'Live ADS-B refresh delayed — showing last verified snapshot',
+      };
+    }
+
+    return {
+      items: [],
+      source: 'ERROR',
       latencyMs,
-      message: `Global corridor sim (${items.length} airborne incl. MIL/UAV)`,
+      message: 'Live ADS-B sources unavailable (adsb.fi / adsb.lol / OpenSky)',
     };
-    cachedLiveResult = { timestamp: now, data: fallbackRes };
-    return fallbackRes;
   },
 };

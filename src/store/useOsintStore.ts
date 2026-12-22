@@ -16,9 +16,11 @@ import type {
   TrackedEntity,
 } from '../types/osint';
 
-export type InspectorTab = 'inspector' | 'feed' | 'cams' | 'vehicle' | 'recon';
+export type InspectorTab = 'inspector' | 'feed' | 'air' | 'cams' | 'vehicle' | 'recon';
 
-export type AviationRoleFilter = 'ALL' | 'MIL' | 'DRONE';
+export type AviationRoleFilter = 'ALL' | 'CIVIL' | 'MIL' | 'DRONE';
+
+export type OpMode = 'ALL' | 'AIRSPACE' | 'MARITIME' | 'CYBER';
 
 export interface FilterState {
   minAviationAltFt: number;
@@ -75,6 +77,8 @@ interface OsintStore {
   matrixOpen: boolean;
   toggleMatrixOpen: () => void;
   setMatrixOpen: (open: boolean) => void;
+  sourcesModalOpen: boolean;
+  setSourcesModalOpen: (open: boolean) => void;
   measureMode: boolean;
   toggleMeasureMode: () => void;
   measurePoints: MeasurePoint[];
@@ -87,6 +91,12 @@ interface OsintStore {
   setProjection: (proj: MapProjectionMode) => void;
   showTerminator: boolean;
   toggleTerminator: () => void;
+  showHeatmap: boolean;
+  toggleHeatmap: () => void;
+  show3D: boolean;
+  toggle3D: () => void;
+  autoRecenter: boolean;
+  toggleAutoRecenter: () => void;
   showTrails: boolean;
   toggleTrails: () => void;
   showGridOverlay: boolean;
@@ -107,6 +117,7 @@ interface OsintStore {
   layers: Record<LayerId, boolean>;
   toggleLayer: (layer: LayerId) => void;
   setLayer: (layer: LayerId, enabled: boolean) => void;
+  applyOpMode: (mode: OpMode) => void;
   filters: FilterState;
   setMinAviationAltFt: (ft: number) => void;
   setAviationFilter: (role: AviationRoleFilter) => void;
@@ -173,18 +184,20 @@ const initialFeedHealth: Record<FeedKey, FeedHealth> = {
   aviation: {
     id: 'aviation',
     label: 'AVIATION',
-    status: 'SIM',
+    status: 'DEGRADED',
     latencyMs: 0,
     lastUpdated: now,
     entityCount: 0,
+    message: 'Connecting to OpenSky / adsb.fi / adsb.lol...',
   },
   satellites: {
     id: 'satellites',
     label: 'SAT',
-    status: 'SIM',
+    status: 'DEGRADED',
     latencyMs: 0,
     lastUpdated: now,
     entityCount: 0,
+    message: 'Fetching CelesTrak / NORAD TLEs...',
   },
   seismic: {
     id: 'seismic',
@@ -205,10 +218,11 @@ const initialFeedHealth: Record<FeedKey, FeedHealth> = {
   maritime: {
     id: 'maritime',
     label: 'MARITIME',
-    status: 'SIM',
+    status: 'DEGRADED',
     latencyMs: 0,
     lastUpdated: now,
     entityCount: 0,
+    message: 'Connecting to Digitraffic Open AIS...',
   },
   cameras: {
     id: 'cameras',
@@ -236,6 +250,8 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
   matrixOpen: false,
   toggleMatrixOpen: () => set((s) => ({ matrixOpen: !s.matrixOpen })),
   setMatrixOpen: (open) => set({ matrixOpen: open }),
+  sourcesModalOpen: false,
+  setSourcesModalOpen: (open) => set({ sourcesModalOpen: open }),
   measureMode: false,
   toggleMeasureMode: () =>
     set((s) => ({
@@ -255,6 +271,12 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
   setProjection: (proj) => set({ projection: proj }),
   showTerminator: true,
   toggleTerminator: () => set((s) => ({ showTerminator: !s.showTerminator })),
+  showHeatmap: false,
+  toggleHeatmap: () => set((s) => ({ showHeatmap: !s.showHeatmap })),
+  show3D: false,
+  toggle3D: () => set((s) => ({ show3D: !s.show3D })),
+  autoRecenter: false,
+  toggleAutoRecenter: () => set((s) => ({ autoRecenter: !s.autoRecenter })),
   showTrails: true,
   toggleTrails: () => set((s) => ({ showTrails: !s.showTrails })),
   showGridOverlay: false,
@@ -272,16 +294,70 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
       flyTarget: { lat, lon, zoom, pitch, bearing, nonce: Date.now() + Math.random() },
     }),
   resetCamera: () =>
-    set({
+    set((s) => ({
       followEntityId: null,
-      flyTarget: { lat: 20, lon: 15, zoom: 1.85, pitch: 0, bearing: 0, nonce: Date.now() + Math.random() },
-    }),
+      flyTarget: {
+        lat: 20,
+        lon: 15,
+        zoom: 1.85,
+        pitch: s.show3D ? 58 : 0,
+        bearing: s.show3D ? -18 : 0,
+        nonce: Date.now() + Math.random(),
+      },
+    })),
 
   layers: initialLayers,
   toggleLayer: (layer) =>
     set((s) => ({ layers: { ...s.layers, [layer]: !s.layers[layer] } })),
   setLayer: (layer, enabled) =>
     set((s) => ({ layers: { ...s.layers, [layer]: enabled } })),
+  applyOpMode: (mode) =>
+    set((s) => {
+      if (mode === 'ALL') {
+        return {
+          layers: { ...initialLayers },
+          filters: { ...s.filters, aviationFilter: 'ALL' },
+        };
+      }
+      if (mode === 'AIRSPACE') {
+        return {
+          layers: {
+            aviation: true,
+            satellites: true,
+            maritime: false,
+            seismic: false,
+            cyber: false,
+            cameras: false,
+            recon: true,
+          },
+          filters: { ...s.filters, aviationFilter: 'ALL' },
+        };
+      }
+      if (mode === 'MARITIME') {
+        return {
+          layers: {
+            aviation: false,
+            satellites: true,
+            maritime: true,
+            seismic: true,
+            cyber: false,
+            cameras: true,
+            recon: true,
+          },
+        };
+      }
+      return {
+        layers: {
+          aviation: false,
+          satellites: false,
+          maritime: false,
+          seismic: true,
+          cyber: true,
+          cameras: true,
+          recon: true,
+        },
+      };
+    }),
 
   filters: {
     minAviationAltFt: 0,

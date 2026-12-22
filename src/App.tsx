@@ -13,6 +13,9 @@ const CommandPalette = lazy(() =>
 const LiveCamMatrixModal = lazy(() =>
   import('./components/hud/LiveCamMatrixModal').then((m) => ({ default: m.LiveCamMatrixModal }))
 );
+const ApiSourcesModal = lazy(() =>
+  import('./components/hud/ApiSourcesModal').then((m) => ({ default: m.ApiSourcesModal }))
+);
 import { useFeedEngine } from './services/feeds/useFeedEngine';
 import { useOsintStore } from './store/useOsintStore';
 import type { LayerId } from './types/osint';
@@ -53,6 +56,10 @@ export function App() {
 
       if (e.key === 'Escape') {
         const state = useOsintStore.getState();
+        if (state.sourcesModalOpen) {
+          state.setSourcesModalOpen(false);
+          return;
+        }
         if (state.matrixOpen) {
           state.setMatrixOpen(false);
           return;
@@ -107,6 +114,12 @@ export function App() {
       if (lower === 'g') {
         e.preventDefault();
         useOsintStore.getState().toggleProjection();
+      } else if (lower === 'v') {
+        e.preventDefault();
+        useOsintStore.getState().toggle3D();
+      } else if (lower === 'a') {
+        e.preventDefault();
+        useOsintStore.getState().toggleAutoRecenter();
       } else if (lower === 't') {
         e.preventDefault();
         useOsintStore.getState().toggleTerminator();
@@ -153,6 +166,7 @@ export function App() {
       <Suspense fallback={null}>
         <CommandPalette />
         <LiveCamMatrixModal />
+        <ApiSourcesModal />
       </Suspense>
       <BootOverlay />
     </main>
