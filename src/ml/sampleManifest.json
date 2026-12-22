@@ -1,0 +1,38 @@
+[
+  {
+    "id": "hf-sample-1",
+    "path": "/samples/hf_val_1.jpg",
+    "trueLabel": "Ford Freestar Minivan 2007",
+    "dataset": "tanganke/stanford_cars"
+  },
+  {
+    "id": "hf-sample-2",
+    "path": "/samples/hf_val_2.jpg",
+    "trueLabel": "Mercedes-Benz C-Class Sedan 2012",
+    "dataset": "tanganke/stanford_cars"
+  },
+  {
+    "id": "hf-sample-3",
+    "path": "/samples/hf_val_3.jpg",
+    "trueLabel": "Toyota Camry Sedan 2012",
+    "dataset": "tanganke/stanford_cars"
+  },
+  {
+    "id": "hf-sample-4",
+    "path": "/samples/hf_val_4.jpg",
+    "trueLabel": "Jeep Patriot SUV 2012",
+    "dataset": "tanganke/stanford_cars"
+  },
+  {
+    "id": "hf-sample-5",
+    "path": "/samples/hf_val_5.jpg",
+    "trueLabel": "Dodge Caliber Wagon 2007",
+    "dataset": "tanganke/stanford_cars"
+  },
+  {
+    "id": "hf-sample-6",
+    "path": "/samples/hf_val_6.jpg",
+    "trueLabel": "Jeep Grand Cherokee SUV 2012",
+    "dataset": "tanganke/stanford_cars"
+  }
+]

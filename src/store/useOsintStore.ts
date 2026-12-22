@@ -1,0 +1,451 @@
+import { create } from 'zustand';
+import type {
+  CameraFlyTarget,
+  EntityStatus,
+  FeedHealth,
+  FeedKey,
+  LayerId,
+  MapProjectionMode,
+  MapViewportState,
+  MeasurePoint,
+  OsintEvent,
+  RangeRing,
+  ReconResult,
+  SeverityLevel,
+  TelemetrySnapshot,
+  TrackedEntity,
+} from '../types/osint';
+
+export type InspectorTab = 'inspector' | 'feed' | 'cams' | 'vehicle' | 'recon';
+
+export type AviationRoleFilter = 'ALL' | 'MIL' | 'DRONE';
+
+export interface FilterState {
+  minAviationAltFt: number;
+  aviationFilter: AviationRoleFilter;
+  minSeismicMag: number;
+  statuses: Record<EntityStatus, boolean>;
+}
+
+export interface WatchlistItem {
+  id: string;
+  callsign: string;
+  layer: LayerId;
+  subtitle: string;
+  lat: number;
+  lon: number;
+  addedAt: number;
+}
+
+const WATCHLIST_STORAGE_KEY = 'blackwire_watchlist_v1';
+
+function loadInitialWatchlist(): WatchlistItem[] {
+  try {
+    const raw = localStorage.getItem(WATCHLIST_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as WatchlistItem[]).slice(0, 25) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWatchlist(items: WatchlistItem[]) {
+  try {
+    localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+interface OsintStore {
+  // Boot & UI visibility
+  bootComplete: boolean;
+  setBootComplete: (done: boolean) => void;
+  hudVisible: boolean;
+  toggleHudVisible: () => void;
+  leftRailOpen: boolean;
+  setLeftRailOpen: (open: boolean) => void;
+  rightDrawerOpen: boolean;
+  setRightDrawerOpen: (open: boolean) => void;
+  activeDrawerTab: InspectorTab;
+  setActiveDrawerTab: (tab: InspectorTab) => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  matrixOpen: boolean;
+  toggleMatrixOpen: () => void;
+  setMatrixOpen: (open: boolean) => void;
+  measureMode: boolean;
+  toggleMeasureMode: () => void;
+  measurePoints: MeasurePoint[];
+  addMeasurePoint: (pt: MeasurePoint) => void;
+  clearMeasure: () => void;
+
+  // Map & visual toggles
+  projection: MapProjectionMode;
+  toggleProjection: () => void;
+  setProjection: (proj: MapProjectionMode) => void;
+  showTerminator: boolean;
+  toggleTerminator: () => void;
+  showTrails: boolean;
+  toggleTrails: () => void;
+  showGridOverlay: boolean;
+  toggleGridOverlay: () => void;
+  showVignette: boolean;
+  toggleVignette: () => void;
+  basemapHealthy: boolean;
+  setBasemapHealthy: (ok: boolean) => void;
+
+  // Viewport & fly-to telemetry
+  viewport: MapViewportState;
+  setViewport: (vp: MapViewportState) => void;
+  flyTarget: CameraFlyTarget | null;
+  flyTo: (lat: number, lon: number, zoom?: number, pitch?: number, bearing?: number) => void;
+  resetCamera: () => void;
+
+  // Layers & filters
+  layers: Record<LayerId, boolean>;
+  toggleLayer: (layer: LayerId) => void;
+  setLayer: (layer: LayerId, enabled: boolean) => void;
+  filters: FilterState;
+  setMinAviationAltFt: (ft: number) => void;
+  setAviationFilter: (role: AviationRoleFilter) => void;
+  setMinSeismicMag: (mag: number) => void;
+  toggleStatusFilter: (status: EntityStatus) => void;
+
+  // Entities & selection
+  entitiesByLayer: Record<LayerId, TrackedEntity[]>;
+  setLayerEntities: (layer: LayerId, items: TrackedEntity[]) => void;
+  offlineCameraIds: Record<string, true>;
+  markCameraOffline: (id: string) => void;
+  clearCameraOffline: (id: string) => void;
+  updateCameraOrientation: (id: string, heading: number, elevationDeg: number) => void;
+  addReconEntity: (entity: TrackedEntity) => void;
+  removeReconEntity: (id: string) => void;
+  selectedEntityId: string | null;
+  selectEntity: (id: string | null) => void;
+  followEntityId: string | null;
+  setFollowEntityId: (id: string | null) => void;
+
+  // Range rings & watchpoints
+  rangeRings: RangeRing[];
+  addRangeRing: (ring: Omit<RangeRing, 'id'>) => void;
+  removeRangeRing: (id: string) => void;
+  clearRangeRings: () => void;
+
+  // OSINT ticker & recon history
+  events: OsintEvent[];
+  setEvents: (events: OsintEvent[]) => void;
+  eventSeverityFilter: 'ALL' | SeverityLevel;
+  setEventSeverityFilter: (f: 'ALL' | SeverityLevel) => void;
+  reconHistory: ReconResult[];
+  addReconResult: (res: ReconResult) => void;
+
+  // Persistent target watchlist
+  watchlist: WatchlistItem[];
+  toggleWatchlist: (item: Omit<WatchlistItem, 'addedAt'>) => void;
+  removeWatchlistItem: (id: string) => void;
+
+  // Feed health
+  feedHealth: Record<FeedKey, FeedHealth>;
+  updateFeedHealth: (key: FeedKey, patch: Partial<FeedHealth>) => void;
+
+  // Snapshot buffer playback
+  snapshots: TelemetrySnapshot[];
+  pushSnapshot: () => void;
+  playbackIndex: number | null; // null = LIVE
+  setPlaybackIndex: (idx: number | null) => void;
+}
+
+const initialLayers: Record<LayerId, boolean> = {
+  aviation: true,
+  satellites: true,
+  maritime: true,
+  seismic: true,
+  cyber: true,
+  cameras: true,
+  recon: true,
+};
+
+const now = Date.now();
+
+const initialFeedHealth: Record<FeedKey, FeedHealth> = {
+  aviation: {
+    id: 'aviation',
+    label: 'AVIATION',
+    status: 'SIM',
+    latencyMs: 0,
+    lastUpdated: now,
+    entityCount: 0,
+  },
+  satellites: {
+    id: 'satellites',
+    label: 'SAT',
+    status: 'SIM',
+    latencyMs: 0,
+    lastUpdated: now,
+    entityCount: 0,
+  },
+  seismic: {
+    id: 'seismic',
+    label: 'SEISMIC',
+    status: 'SIM',
+    latencyMs: 0,
+    lastUpdated: now,
+    entityCount: 0,
+  },
+  osint: {
+    id: 'osint',
+    label: 'GEOINT',
+    status: 'SIM',
+    latencyMs: 0,
+    lastUpdated: now,
+    entityCount: 0,
+  },
+  maritime: {
+    id: 'maritime',
+    label: 'MARITIME',
+    status: 'SIM',
+    latencyMs: 0,
+    lastUpdated: now,
+    entityCount: 0,
+  },
+  cameras: {
+    id: 'cameras',
+    label: 'CAMS',
+    status: 'SIM',
+    latencyMs: 0,
+    lastUpdated: now,
+    entityCount: 0,
+  },
+};
+
+export const useOsintStore = create<OsintStore>((set, get) => ({
+  bootComplete: false,
+  setBootComplete: (done) => set({ bootComplete: done }),
+  hudVisible: true,
+  toggleHudVisible: () => set((s) => ({ hudVisible: !s.hudVisible })),
+  leftRailOpen: true,
+  setLeftRailOpen: (open) => set({ leftRailOpen: open }),
+  rightDrawerOpen: true,
+  setRightDrawerOpen: (open) => set({ rightDrawerOpen: open }),
+  activeDrawerTab: 'feed',
+  setActiveDrawerTab: (tab) => set({ activeDrawerTab: tab, rightDrawerOpen: true }),
+  commandPaletteOpen: false,
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  matrixOpen: false,
+  toggleMatrixOpen: () => set((s) => ({ matrixOpen: !s.matrixOpen })),
+  setMatrixOpen: (open) => set({ matrixOpen: open }),
+  measureMode: false,
+  toggleMeasureMode: () =>
+    set((s) => ({
+      measureMode: !s.measureMode,
+      measurePoints: !s.measureMode ? [] : s.measurePoints,
+    })),
+  measurePoints: [],
+  addMeasurePoint: (pt) =>
+    set((s) => ({
+      measurePoints: s.measurePoints.length >= 2 ? [pt] : [...s.measurePoints, pt],
+    })),
+  clearMeasure: () => set({ measurePoints: [], measureMode: false }),
+
+  projection: 'mercator',
+  toggleProjection: () =>
+    set((s) => ({ projection: s.projection === 'mercator' ? 'globe' : 'mercator' })),
+  setProjection: (proj) => set({ projection: proj }),
+  showTerminator: true,
+  toggleTerminator: () => set((s) => ({ showTerminator: !s.showTerminator })),
+  showTrails: true,
+  toggleTrails: () => set((s) => ({ showTrails: !s.showTrails })),
+  showGridOverlay: false,
+  toggleGridOverlay: () => set((s) => ({ showGridOverlay: !s.showGridOverlay })),
+  showVignette: true,
+  toggleVignette: () => set((s) => ({ showVignette: !s.showVignette })),
+  basemapHealthy: true,
+  setBasemapHealthy: (ok) => set({ basemapHealthy: ok }),
+
+  viewport: { lat: 20, lon: 15, zoom: 1.85, pitch: 0, bearing: 0 },
+  setViewport: (vp) => set({ viewport: vp }),
+  flyTarget: null,
+  flyTo: (lat, lon, zoom = 5.2, pitch = 22, bearing = 0) =>
+    set({
+      flyTarget: { lat, lon, zoom, pitch, bearing, nonce: Date.now() + Math.random() },
+    }),
+  resetCamera: () =>
+    set({
+      followEntityId: null,
+      flyTarget: { lat: 20, lon: 15, zoom: 1.85, pitch: 0, bearing: 0, nonce: Date.now() + Math.random() },
+    }),
+
+  layers: initialLayers,
+  toggleLayer: (layer) =>
+    set((s) => ({ layers: { ...s.layers, [layer]: !s.layers[layer] } })),
+  setLayer: (layer, enabled) =>
+    set((s) => ({ layers: { ...s.layers, [layer]: enabled } })),
+
+  filters: {
+    minAviationAltFt: 0,
+    aviationFilter: 'ALL',
+    minSeismicMag: 2.5,
+    statuses: {
+      ACTIVE: true,
+      ELEVATED: true,
+      CRITICAL: true,
+      STATIONARY: true,
+    },
+  },
+  setMinAviationAltFt: (ft) =>
+    set((s) => ({ filters: { ...s.filters, minAviationAltFt: ft } })),
+  setAviationFilter: (aviationFilter) =>
+    set((s) => ({ filters: { ...s.filters, aviationFilter } })),
+  setMinSeismicMag: (mag) =>
+    set((s) => ({ filters: { ...s.filters, minSeismicMag: mag } })),
+  toggleStatusFilter: (status) =>
+    set((s) => ({
+      filters: {
+        ...s.filters,
+        statuses: { ...s.filters.statuses, [status]: !s.filters.statuses[status] },
+      },
+    })),
+
+  entitiesByLayer: {
+    aviation: [],
+    satellites: [],
+    maritime: [],
+    seismic: [],
+    cyber: [],
+    cameras: [],
+    recon: [],
+  },
+  setLayerEntities: (layer, items) =>
+    set((s) =>
+      s.entitiesByLayer[layer] === items
+        ? s
+        : { entitiesByLayer: { ...s.entitiesByLayer, [layer]: items } }
+    ),
+  offlineCameraIds: {},
+  markCameraOffline: (id) =>
+    set((s) =>
+      s.offlineCameraIds[id]
+        ? s
+        : { offlineCameraIds: { ...s.offlineCameraIds, [id]: true } }
+    ),
+  clearCameraOffline: (id) =>
+    set((s) => {
+      if (!s.offlineCameraIds[id]) return s;
+      const next = { ...s.offlineCameraIds };
+      delete next[id];
+      return { offlineCameraIds: next };
+    }),
+  updateCameraOrientation: (id, heading, elevationDeg) =>
+    set((s) => ({
+      entitiesByLayer: {
+        ...s.entitiesByLayer,
+        cameras: s.entitiesByLayer.cameras.map((cam) =>
+          cam.id === id
+            ? {
+                ...cam,
+                heading: ((heading % 360) + 360) % 360,
+                camera: cam.camera ? { ...cam.camera, elevationDeg } : cam.camera,
+              }
+            : cam
+        ),
+      },
+    })),
+  addReconEntity: (entity) =>
+    set((s) => {
+      const existing = s.entitiesByLayer.recon.filter((e) => e.id !== entity.id);
+      return {
+        entitiesByLayer: {
+          ...s.entitiesByLayer,
+          recon: [entity, ...existing],
+        },
+        layers: { ...s.layers, recon: true },
+      };
+    }),
+  removeReconEntity: (id) =>
+    set((s) => ({
+      entitiesByLayer: {
+        ...s.entitiesByLayer,
+        recon: s.entitiesByLayer.recon.filter((e) => e.id !== id),
+      },
+      selectedEntityId: s.selectedEntityId === id ? null : s.selectedEntityId,
+      followEntityId: s.followEntityId === id ? null : s.followEntityId,
+    })),
+
+  selectedEntityId: null,
+  selectEntity: (id) =>
+    set((s) => ({
+      selectedEntityId: id,
+      rightDrawerOpen: id ? true : s.rightDrawerOpen,
+      activeDrawerTab: id ? 'inspector' : s.activeDrawerTab,
+      followEntityId: id === null ? null : s.followEntityId === id ? id : null,
+    })),
+  followEntityId: null,
+  setFollowEntityId: (id) => set({ followEntityId: id }),
+
+  rangeRings: [],
+  addRangeRing: (ring) =>
+    set((s) => ({
+      rangeRings: [
+        ...s.rangeRings.filter(
+          (r) => Math.abs(r.lat - ring.lat) > 0.01 || Math.abs(r.lon - ring.lon) > 0.01
+        ),
+        { ...ring, id: `ring-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` },
+      ],
+    })),
+  removeRangeRing: (id) =>
+    set((s) => ({ rangeRings: s.rangeRings.filter((r) => r.id !== id) })),
+  clearRangeRings: () => set({ rangeRings: [] }),
+
+  events: [],
+  setEvents: (events) => set({ events }),
+  eventSeverityFilter: 'ALL',
+  setEventSeverityFilter: (f) => set({ eventSeverityFilter: f }),
+  reconHistory: [],
+  addReconResult: (res) =>
+    set((s) => ({
+      reconHistory: [res, ...s.reconHistory.filter((r) => r.query !== res.query)].slice(0, 12),
+    })),
+
+  watchlist: loadInitialWatchlist(),
+  toggleWatchlist: (item) =>
+    set((s) => {
+      const exists = s.watchlist.some((w) => w.id === item.id);
+      const next = exists
+        ? s.watchlist.filter((w) => w.id !== item.id)
+        : [{ ...item, addedAt: Date.now() }, ...s.watchlist].slice(0, 25);
+      saveWatchlist(next);
+      return { watchlist: next };
+    }),
+  removeWatchlistItem: (id) =>
+    set((s) => {
+      const next = s.watchlist.filter((w) => w.id !== id);
+      saveWatchlist(next);
+      return { watchlist: next };
+    }),
+
+  feedHealth: initialFeedHealth,
+  updateFeedHealth: (key, patch) =>
+    set((s) => ({
+      feedHealth: {
+        ...s.feedHealth,
+        [key]: { ...s.feedHealth[key], ...patch },
+      },
+    })),
+
+  snapshots: [],
+  pushSnapshot: () => {
+    const state = get();
+    if (state.playbackIndex !== null) return; // Don't overwrite playback pointer while scrubbed
+    const snap: TelemetrySnapshot = {
+      timestamp: Date.now(),
+      entities: { ...state.entitiesByLayer },
+    };
+    set((s) => ({
+      snapshots: [...s.snapshots, snap].slice(-36), // Keep last ~36 snapshots (~3 min at 5s interval)
+    }));
+  },
+  playbackIndex: null,
+  setPlaybackIndex: (idx) => set({ playbackIndex: idx }),
+}));

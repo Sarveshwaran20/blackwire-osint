@@ -1,0 +1,207 @@
+import { useEffect } from 'react';
+import { useOsintStore } from '../../store/useOsintStore';
+import type { TrackedEntity } from '../../types/osint';
+import { advanceAviationFleet, aviationFeedAdapter } from './aviationFeed';
+import { cameraFeedAdapter } from './cameraFeed';
+import { advanceMaritimeFleet, maritimeFeedAdapter } from './maritimeFeed';
+import { buildOsintTickerEvents, osintEventsFeedAdapter } from './osintEventsFeed';
+import { propagateSatellitesAt, satelliteFeedAdapter } from './satelliteFeed';
+import { seismicFeedAdapter } from './seismicFeed';
+
+const INITIAL_RECON_WATCHPOINTS: TrackedEntity[] = [
+  {
+    id: 'recon-init-1',
+    layer: 'recon',
+    callsign: 'OP-RELAY-IAD',
+    subtitle: 'Ashburn IXP · AS15169',
+    classification: 'INFRA',
+    severity: 'INFO',
+    status: 'STATIONARY',
+    lat: 39.0438,
+    lon: -77.4874,
+    altitude: 0,
+    heading: 0,
+    speed: 0,
+    speedUnit: 'km/h',
+    arcTarget: { lat: 50.1109, lon: 8.6821, label: 'DE-CIX Frankfurt' },
+    sparkline: Array.from({ length: 10 }, (_, idx) => ({
+      t: `-${(9 - idx) * 5}m`,
+      value: Math.round(14 + Math.sin(idx * 0.7) * 3),
+    })),
+    timestamp: Date.now(),
+    source: 'SIM',
+    metadata: {
+      reconType: 'WATCHPOINT',
+      asn: 'AS15169',
+      city: 'Ashburn, VA',
+      country: 'United States',
+      role: 'Primary OSINT Relay Watchpoint',
+    },
+  },
+  {
+    id: 'recon-init-2',
+    layer: 'recon',
+    callsign: 'SDSC-SHAR-01',
+    subtitle: 'Sriharikota Telemetry · IN',
+    classification: 'GOV',
+    severity: 'INFO',
+    status: 'STATIONARY',
+    lat: 13.7199,
+    lon: 80.2304,
+    altitude: 0,
+    heading: 0,
+    speed: 0,
+    speedUnit: 'km/h',
+    arcTarget: { lat: 12.9716, lon: 77.5946, label: 'ISTRAC Bengaluru' },
+    sparkline: Array.from({ length: 10 }, (_, idx) => ({
+      t: `-${(9 - idx) * 5}m`,
+      value: Math.round(22 + Math.cos(idx * 0.6) * 4),
+    })),
+    timestamp: Date.now(),
+    source: 'SIM',
+    metadata: {
+      reconType: 'WATCHPOINT',
+      asn: 'IN-SPACE-NET',
+      city: 'Sriharikota',
+      country: 'India',
+      role: 'Orbital Downlink Watchpoint',
+    },
+  },
+];
+
+export function useFeedEngine() {
+  useEffect(() => {
+    const store = useOsintStore.getState();
+
+    // 1. Immediate deterministic hydration so map is rich on frame 1
+    const initAv = aviationFeedAdapter.generateFallbackData();
+    const initSat = satelliteFeedAdapter.generateFallbackData();
+    const initMar = maritimeFeedAdapter.generateFallbackData();
+    const initSeis = seismicFeedAdapter.generateFallbackData();
+    const initCyber = osintEventsFeedAdapter.generateFallbackData();
+    const initCams = cameraFeedAdapter.generateFallbackData();
+
+    store.setLayerEntities('aviation', initAv);
+    store.setLayerEntities('satellites', initSat);
+    store.setLayerEntities('maritime', initMar);
+    store.setLayerEntities('seismic', initSeis);
+    store.setLayerEntities('cyber', initCyber);
+    store.setLayerEntities('cameras', initCams);
+    if (store.entitiesByLayer.recon.length === 0) {
+      store.setLayerEntities('recon', INITIAL_RECON_WATCHPOINTS);
+    }
+    store.setEvents(buildOsintTickerEvents(initCyber, initSeis));
+    store.pushSnapshot();
+
+    // 2. Async live fetchers (fail silently to SIM)
+    let cancelled = false;
+
+    async function refreshLiveFeeds() {
+      const s = useOsintStore.getState();
+      if (s.playbackIndex !== null) return;
+
+      const [seisRes, satRes, avRes, marRes, osintRes, camRes] = await Promise.all([
+        seismicFeedAdapter.fetchLive(),
+        satelliteFeedAdapter.fetchLive(),
+        aviationFeedAdapter.fetchLive(),
+        maritimeFeedAdapter.fetchLive(),
+        osintEventsFeedAdapter.fetchLive(),
+        cameraFeedAdapter.fetchLive(),
+      ]);
+
+      if (cancelled) return;
+
+      const current = useOsintStore.getState();
+      const eventsNeedUpdate =
+        current.entitiesByLayer.cyber !== osintRes.items ||
+        current.entitiesByLayer.seismic !== seisRes.items;
+      if (current.entitiesByLayer.seismic !== seisRes.items) current.setLayerEntities('seismic', seisRes.items);
+      if (current.entitiesByLayer.satellites !== satRes.items) current.setLayerEntities('satellites', satRes.items);
+      if (current.entitiesByLayer.aviation !== avRes.items) current.setLayerEntities('aviation', avRes.items);
+      if (current.entitiesByLayer.maritime !== marRes.items) current.setLayerEntities('maritime', marRes.items);
+      if (current.entitiesByLayer.cyber !== osintRes.items) current.setLayerEntities('cyber', osintRes.items);
+      if (current.entitiesByLayer.cameras !== camRes.items) current.setLayerEntities('cameras', camRes.items);
+      if (eventsNeedUpdate) {
+        current.setEvents(buildOsintTickerEvents(osintRes.items, seisRes.items));
+      }
+
+      const now = Date.now();
+      current.updateFeedHealth('seismic', {
+        status: seisRes.source,
+        latencyMs: seisRes.latencyMs,
+        lastUpdated: now,
+        entityCount: seisRes.items.length,
+        message: seisRes.message,
+      });
+      current.updateFeedHealth('satellites', {
+        status: satRes.source,
+        latencyMs: satRes.latencyMs,
+        lastUpdated: now,
+        entityCount: satRes.items.length,
+        message: satRes.message,
+      });
+      current.updateFeedHealth('aviation', {
+        status: avRes.source,
+        latencyMs: avRes.latencyMs,
+        lastUpdated: now,
+        entityCount: avRes.items.length,
+        message: avRes.message,
+      });
+      current.updateFeedHealth('maritime', {
+        status: marRes.source,
+        latencyMs: marRes.latencyMs,
+        lastUpdated: now,
+        entityCount: marRes.items.length,
+        message: marRes.message,
+      });
+      current.updateFeedHealth('osint', {
+        status: osintRes.source,
+        latencyMs: osintRes.latencyMs,
+        lastUpdated: now,
+        entityCount: osintRes.items.length,
+        message: osintRes.message,
+      });
+      current.updateFeedHealth('cameras', {
+        status: camRes.source,
+        latencyMs: camRes.latencyMs,
+        lastUpdated: now,
+        entityCount: camRes.items.length,
+        message: camRes.message,
+      });
+    }
+
+    void refreshLiveFeeds();
+
+    // Smooth real-time kinematic tick every 2.2s (SGP4 satellites + dead-reckoning aircraft/vessels)
+    let tickCount = 0;
+    const motionTimer = window.setInterval(() => {
+      if (document.hidden) return;
+      const s = useOsintStore.getState();
+      if (s.playbackIndex !== null) return; // Frozen during historical snapshot scrub
+
+      tickCount++;
+      const nextSat = propagateSatellitesAt(new Date());
+      const nextAv = advanceAviationFleet(s.entitiesByLayer.aviation, 2.2);
+      const nextMar = advanceMaritimeFleet(s.entitiesByLayer.maritime);
+
+      s.setLayerEntities('satellites', nextSat);
+      s.setLayerEntities('aviation', nextAv);
+      s.setLayerEntities('maritime', nextMar);
+
+      if (tickCount % 3 === 0) {
+        s.pushSnapshot();
+      }
+    }, 2800);
+
+    // Periodic live endpoint refresh every 45s
+    const liveRefreshTimer = window.setInterval(() => {
+      void refreshLiveFeeds();
+    }, 45_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(motionTimer);
+      window.clearInterval(liveRefreshTimer);
+    };
+  }, []);
+}

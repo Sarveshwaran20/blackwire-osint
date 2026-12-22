@@ -1,0 +1,134 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+:root {
+  --bg-obsidian: #06090d;
+  --bg-panel: rgba(9, 13, 18, 0.9);
+  --bg-panel-solid: #090d12;
+  --bg-elevated: #0e141c;
+  --border-tactical: #18212c;
+  --border-active: #2c3e52;
+  --accent-cyan: #38bdf8;
+  --status-nominal: #00d084;
+  --status-elev: #e59f28;
+  --status-crit: #e5484d;
+  --text-primary: #d8e2ec;
+  --text-muted: #64768a;
+  --font-sans: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --font-ui: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-obsidian);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  overflow: hidden;
+}
+
+.font-display {
+  font-family: var(--font-sans);
+}
+
+.font-mono-tac {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Matte government / terminal surface — clean hairlines, zero neon bloat */
+.hud-panel {
+  background: var(--bg-panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-tactical);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Tactical grid overlay */
+.tactical-grid-overlay {
+  background-image:
+    linear-gradient(to right, rgba(100, 118, 138, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(100, 118, 138, 0.06) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Subtle CRT / radar vignette */
+.tactical-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 58%,
+    rgba(4, 7, 11, 0.4) 86%,
+    rgba(3, 5, 8, 0.78) 100%
+  );
+}
+
+/* Minimal hairline scrollbars */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1c2734;
+  border-radius: 1px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2c3d50;
+}
+
+/* Range input styling */
+input[type='range'].tac-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  background: #18212c;
+  border-radius: 1px;
+  outline: none;
+}
+
+input[type='range'].tac-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 1px;
+  background: #d8e2ec;
+  border: 1px solid #06090d;
+  cursor: pointer;
+}
+
+input[type='range'].tac-slider::-webkit-slider-thumb:hover {
+  background: var(--status-nominal);
+}
+
+/* MapLibre overrides */
+.maplibregl-ctrl-attrib {
+  background: rgba(6, 9, 13, 0.72) !important;
+  color: #5e7185 !important;
+  font-size: 9px !important;
+  font-family: var(--font-mono) !important;
+  padding: 1px 6px !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: #7d90a5 !important;
+}
+
+.maplibregl-canvas {
+  outline: none;
+}

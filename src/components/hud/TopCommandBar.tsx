@@ -1,0 +1,230 @@
+import { memo, useEffect, useMemo, useState } from 'react';
+import { Eye, EyeOff, FileDown, Grid2X2, Search } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { useOsintStore } from '../../store/useOsintStore';
+import { formatLocalTime, formatZuluTime } from '../../utils/coordinates';
+import { exportMissionSitrep } from '../../utils/sitrepExport';
+import { BrandMark } from './BrandMark';
+
+const LiveClocks = memo(function LiveClocks() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <div className="hidden lg:flex items-center gap-3 pl-3 border-l border-[#18212C] font-mono-tac text-[10px]">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[#64768A]">ZULU</span>
+        <span className="text-[#D8E2EC] font-medium">{formatZuluTime(now)}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span className="text-[#64768A]">LCL</span>
+        <span className="text-[#8FA1B5]">{formatLocalTime(now)}</span>
+      </div>
+    </div>
+  );
+});
+
+export const TopCommandBar = memo(function TopCommandBar() {
+  const hudVisible = useOsintStore((s) => s.hudVisible);
+  const toggleHudVisible = useOsintStore((s) => s.toggleHudVisible);
+  const setCommandPaletteOpen = useOsintStore((s) => s.setCommandPaletteOpen);
+  const feedHealth = useOsintStore((s) => s.feedHealth);
+  const layers = useOsintStore((s) => s.layers);
+  const layerCounts = useOsintStore(
+    useShallow((s) => ({
+      aviation: s.entitiesByLayer.aviation.length,
+      satellites: s.entitiesByLayer.satellites.length,
+      maritime: s.entitiesByLayer.maritime.length,
+      seismic: s.entitiesByLayer.seismic.length,
+      cyber: s.entitiesByLayer.cyber.length,
+      cameras: s.entitiesByLayer.cameras.length,
+      recon: s.entitiesByLayer.recon.length,
+    }))
+  );
+  const events = useOsintStore((s) => s.events);
+  const setActiveDrawerTab = useOsintStore((s) => s.setActiveDrawerTab);
+  const toggleMatrixOpen = useOsintStore((s) => s.toggleMatrixOpen);
+  const playbackIndex = useOsintStore((s) => s.playbackIndex);
+
+  const { activeCount, alertCount, modeBadge } = useMemo(() => {
+    let count = 0;
+    (Object.keys(layerCounts) as Array<keyof typeof layerCounts>).forEach((k) => {
+      if (layers[k]) count += layerCounts[k];
+    });
+
+    const alerts = events.filter((e) => e.severity === 'CRIT' || e.severity === 'ELEV').length;
+    const statuses = Object.values(feedHealth).map((f) => f.status);
+    const liveCount = statuses.filter((s) => s === 'LIVE').length;
+    const badge: 'LIVE' | 'HYBRID' | 'SIM' =
+      liveCount === statuses.length ? 'LIVE' : liveCount > 0 ? 'HYBRID' : 'SIM';
+
+    return { activeCount: count, alertCount: alerts, modeBadge: badge };
+  }, [events, feedHealth, layerCounts, layers]);
+
+  if (!hudVisible) {
+    return (
+      <div className="fixed top-2.5 right-2.5 z-30 pointer-events-auto">
+        <button
+          type="button"
+          onClick={() => {
+            const st = useOsintStore.getState();
+            exportMissionSitrep({
+              entitiesByLayer: st.entitiesByLayer,
+              layers: st.layers,
+              feedHealth: st.feedHealth,
+              events: st.events,
+              reconHistory: st.reconHistory,
+              watchlist: st.watchlist,
+            });
+          }}
+          title="Export Mission Intelligence SITREP (.md)"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#38BDF8] flex items-center gap-1 transition-colors"
+        >
+          <FileDown className="w-3 h-3" />
+          <span className="hidden lg:inline">SITREP</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleMatrixOpen}
+          title="Open 2x2 Live Camera Matrix (M)"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#00D084] flex items-center gap-1 transition-colors"
+        >
+          <Grid2X2 className="w-3 h-3" />
+          <span className="hidden lg:inline">MATRIX</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleHudVisible}
+          title="Restore Console HUD (H)"
+          className="hud-panel px-2.5 py-1 rounded-[2px] flex items-center gap-1.5 text-[10px] font-mono-tac text-[#D8E2EC] hover:border-[#2C3E52]"
+        >
+          <Eye className="w-3 h-3 text-[#00D084]" />
+          <span>HUD [H]</span>
+        </button>
+      </div>
+    );
+  }
+
+  const statusColor =
+    playbackIndex !== null
+      ? 'text-[#E59F28]'
+      : modeBadge === 'LIVE'
+        ? 'text-[#00D084]'
+        : modeBadge === 'HYBRID'
+          ? 'text-[#38BDF8]'
+          : 'text-[#E59F28]';
+
+  const statusDot =
+    playbackIndex !== null
+      ? 'bg-[#E59F28]'
+      : modeBadge === 'LIVE'
+        ? 'bg-[#00D084]'
+        : modeBadge === 'HYBRID'
+          ? 'bg-[#38BDF8]'
+          : 'bg-[#E59F28]';
+
+  return (
+    <header className="fixed top-2 left-2.5 right-2.5 z-30 h-10 hud-panel rounded-[2px] px-3 flex items-center justify-between gap-3 pointer-events-auto">
+      {/* Left: BLACKWIRE Insignia + Status + Clocks */}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2">
+          <BrandMark className="w-[18px] h-[18px] shrink-0" />
+          <span className="font-display text-xs font-bold tracking-[0.24em] text-[#D8E2EC] whitespace-nowrap">
+            BLACKWIRE
+          </span>
+        </div>
+
+        <span
+          className={`hidden sm:inline-flex items-center gap-1.5 pl-2.5 border-l border-[#18212C] font-mono-tac text-[10px] tracking-wider ${statusColor}`}
+          title="Telemetry Mode"
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
+          <span>{playbackIndex !== null ? 'REPLAY' : modeBadge}</span>
+        </span>
+
+        <LiveClocks />
+      </div>
+
+      {/* Center: Command Search Bar */}
+      <button
+        type="button"
+        onClick={() => setCommandPaletteOpen(true)}
+        className="flex-1 max-w-md h-6 px-2.5 rounded-[2px] bg-[#06090D] border border-[#18212C] hover:border-[#2C3E52] flex items-center justify-between gap-2 transition-colors group"
+      >
+        <div className="flex items-center gap-2 text-[#64768A] group-hover:text-[#D8E2EC] truncate">
+          <Search className="w-3 h-3 shrink-0" />
+          <span className="font-mono-tac text-[10px] truncate">
+            search coords, callsigns, cameras, domains, ips...
+          </span>
+        </div>
+        <span className="hidden md:inline font-mono-tac text-[9px] text-[#64768A]">
+          ^K
+        </span>
+      </button>
+
+      {/* Right: Clean Tabular Readouts */}
+      <div className="flex items-center gap-3 shrink-0 font-mono-tac text-[10px]">
+        <div className="hidden sm:flex items-center gap-1.5" title="Active Tracked Objects">
+          <span className="text-[#64768A]">TRK</span>
+          <span className="text-[#D8E2EC] font-medium">{activeCount.toLocaleString()}</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveDrawerTab('feed')}
+          title="Open Priority Alerts"
+          className="flex items-center gap-1.5 pl-2.5 border-l border-[#18212C] hover:text-[#D8E2EC] transition-colors"
+        >
+          <span className="text-[#64768A]">ALRT</span>
+          <span className="text-[#E59F28] font-medium">{alertCount}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const st = useOsintStore.getState();
+            exportMissionSitrep({
+              entitiesByLayer: st.entitiesByLayer,
+              layers: st.layers,
+              feedHealth: st.feedHealth,
+              events: st.events,
+              reconHistory: st.reconHistory,
+              watchlist: st.watchlist,
+            });
+          }}
+          title="Export Mission Intelligence SITREP (.md)"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#38BDF8] flex items-center gap-1 transition-colors"
+        >
+          <FileDown className="w-3 h-3" />
+          <span className="hidden lg:inline">SITREP</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleMatrixOpen}
+          title="Open 2x2 Live Camera Matrix (M)"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#00D084] flex items-center gap-1 transition-colors"
+        >
+          <Grid2X2 className="w-3 h-3" />
+          <span className="hidden lg:inline">MATRIX</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleHudVisible}
+          title="Hide HUD (H)"
+          className="pl-2.5 border-l border-[#18212C] text-[#64768A] hover:text-[#D8E2EC] flex items-center gap-1 transition-colors"
+        >
+          <EyeOff className="w-3 h-3" />
+          <span className="hidden xl:inline">HIDE</span>
+        </button>
+      </div>
+    </header>
+  );
+});

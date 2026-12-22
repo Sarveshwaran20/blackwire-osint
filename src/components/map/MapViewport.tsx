@@ -1,0 +1,1063 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import maplibregl from 'maplibre-gl';
+import { useCursorStore } from '../../store/useCursorStore';
+import { useOsintStore } from '../../store/useOsintStore';
+import type { LayerId, TrackedEntity } from '../../types/osint';
+import {
+  computeSolarTerminatorGeoJSON,
+  destinationPoint,
+  generateCircleRing,
+  generateGreatCircleArc,
+  splitAntiMeridianLine,
+} from '../../utils/geo';
+import { registerTacticalMapIcons } from './mapIcons';
+import { CARTO_DARK_STYLE_URL, FALLBACK_DARK_STYLE } from './mapStyles';
+
+const INTERACTIVE_LAYERS = [
+  'entities-aviation',
+  'entities-maritime',
+  'entities-satellites',
+  'entities-cyber',
+  'entities-cameras',
+  'cameras-clusters',
+  'entities-recon',
+  'seismic-core',
+  'seismic-pulse',
+];
+
+const EMPTY_FC: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
+  registerTacticalMapIcons(map);
+
+  const addSourceIfMissing = (id: string) => {
+    if (!map.getSource(id)) {
+      map.addSource(id, { type: 'geojson', data: EMPTY_FC });
+    }
+  };
+
+  addSourceIfMissing('terminator-source');
+  addSourceIfMissing('range-rings-source');
+  addSourceIfMissing('camera-fov-source');
+  addSourceIfMissing('measure-source');
+  addSourceIfMissing('trails-source');
+  addSourceIfMissing('arcs-source');
+  addSourceIfMissing('vectors-source');
+  addSourceIfMissing('seismic-source');
+  addSourceIfMissing('entities-source');
+  if (!map.getSource('cameras-source')) {
+    map.addSource('cameras-source', {
+      type: 'geojson',
+      data: EMPTY_FC,
+      cluster: true,
+      clusterMaxZoom: 7,
+      clusterRadius: 34,
+    });
+  }
+  addSourceIfMissing('selected-source');
+
+  if (!map.getLayer('terminator-fill')) {
+    map.addLayer({
+      id: 'terminator-fill',
+      type: 'fill',
+      source: 'terminator-source',
+      paint: {
+        'fill-color': '#02050B',
+        'fill-opacity': 0.44,
+      },
+    });
+  }
+
+  if (!map.getLayer('terminator-edge')) {
+    map.addLayer({
+      id: 'terminator-edge',
+      type: 'line',
+      source: 'terminator-source',
+      paint: {
+        'line-color': 'rgba(0, 229, 255, 0.25)',
+        'line-width': 1,
+        'line-dasharray': [4, 4],
+      },
+    });
+  }
+
+  if (!map.getLayer('range-rings-fill')) {
+    map.addLayer({
+      id: 'range-rings-fill',
+      type: 'fill',
+      source: 'range-rings-source',
+      paint: {
+        'fill-color': ['coalesce', ['get', 'color'], '#00E5FF'],
+        'fill-opacity': ['coalesce', ['get', 'fillOpacity'], 0.06],
+      },
+    });
+  }
+
+  if (!map.getLayer('range-rings-line')) {
+    map.addLayer({
+      id: 'range-rings-line',
+      type: 'line',
+      source: 'range-rings-source',
+      paint: {
+        'line-color': ['coalesce', ['get', 'color'], '#00E5FF'],
+        'line-width': 1.25,
+        'line-opacity': 0.65,
+        'line-dasharray': [3, 3],
+      },
+    });
+  }
+
+  if (!map.getLayer('camera-fov-fill')) {
+    map.addLayer({
+      id: 'camera-fov-fill',
+      type: 'fill',
+      source: 'camera-fov-source',
+      paint: {
+        'fill-color': '#2DD4BF',
+        'fill-opacity': ['case', ['==', ['get', 'selected'], true], 0.22, 0.09],
+      },
+    });
+  }
+
+  if (!map.getLayer('camera-fov-line')) {
+    map.addLayer({
+      id: 'camera-fov-line',
+      type: 'line',
+      source: 'camera-fov-source',
+      paint: {
+        'line-color': '#2DD4BF',
+        'line-width': ['case', ['==', ['get', 'selected'], true], 1.6, 0.9],
+        'line-opacity': ['case', ['==', ['get', 'selected'], true], 0.85, 0.4],
+      },
+    });
+  }
+
+  if (!map.getLayer('measure-line')) {
+    map.addLayer({
+      id: 'measure-line',
+      type: 'line',
+      source: 'measure-source',
+      paint: {
+        'line-color': '#E59F28',
+        'line-width': 1.75,
+        'line-dasharray': [3, 2],
+      },
+    });
+  }
+
+  if (!map.getLayer('measure-points')) {
+    map.addLayer({
+      id: 'measure-points',
+      type: 'circle',
+      source: 'measure-source',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 4.5,
+        'circle-color': '#E59F28',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#06090D',
+      },
+    });
+  }
+
+  if (!map.getLayer('trails-line')) {
+    map.addLayer({
+      id: 'trails-line',
+      type: 'line',
+      source: 'trails-source',
+      paint: {
+        'line-color': ['coalesce', ['get', 'color'], '#00E5FF'],
+        'line-width': ['coalesce', ['get', 'width'], 1.3],
+        'line-opacity': ['coalesce', ['get', 'opacity'], 0.45],
+      },
+    });
+  }
+
+  if (!map.getLayer('arcs-line')) {
+    map.addLayer({
+      id: 'arcs-line',
+      type: 'line',
+      source: 'arcs-source',
+      paint: {
+        'line-color': ['coalesce', ['get', 'color'], '#FF3B5C'],
+        'line-width': 1.6,
+        'line-opacity': 0.72,
+        'line-dasharray': [2, 2],
+      },
+    });
+  }
+
+  if (!map.getLayer('vectors-line')) {
+    map.addLayer({
+      id: 'vectors-line',
+      type: 'line',
+      source: 'vectors-source',
+      paint: {
+        'line-color': ['coalesce', ['get', 'color'], '#00E5FF'],
+        'line-width': 1.2,
+        'line-opacity': 0.55,
+      },
+    });
+  }
+
+  // Seismic pulse outer ring & core
+  if (!map.getLayer('seismic-pulse')) {
+    map.addLayer({
+      id: 'seismic-pulse',
+      type: 'circle',
+      source: 'seismic-source',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 11, 6.5, 28],
+        'circle-color': ['get', 'color'],
+        'circle-opacity': 0.16,
+        'circle-stroke-width': 1,
+        'circle-stroke-color': ['get', 'color'],
+        'circle-stroke-opacity': 0.6,
+      },
+    });
+  }
+
+  if (!map.getLayer('seismic-core')) {
+    map.addLayer({
+      id: 'seismic-core',
+      type: 'circle',
+      source: 'seismic-source',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 4.5, 6.5, 9.5],
+        'circle-color': ['get', 'color'],
+        'circle-opacity': 0.92,
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#05080D',
+      },
+    });
+  }
+
+  // Entity symbol layers
+  if (!map.getLayer('entities-maritime')) {
+    map.addLayer({
+      id: 'entities-maritime',
+      type: 'symbol',
+      source: 'entities-source',
+      filter: ['==', ['get', 'layer'], 'maritime'],
+      layout: {
+        'icon-image': [
+          'case',
+          ['==', ['get', 'classification'], 'MIL'],
+          'icon-vessel-mil',
+          'icon-vessel',
+        ],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.45, 4, 0.66, 7, 0.88],
+        'icon-rotate': ['get', 'heading'],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': true,
+      },
+    });
+  }
+
+  if (!map.getLayer('entities-aviation')) {
+    map.addLayer({
+      id: 'entities-aviation',
+      type: 'symbol',
+      source: 'entities-source',
+      filter: ['==', ['get', 'layer'], 'aviation'],
+      layout: {
+        'icon-image': [
+          'case',
+          ['==', ['get', 'aircraftRole'], 'DRONE'],
+          'icon-drone',
+          ['in', ['get', 'classification'], ['literal', ['MIL', 'GOV']]],
+          'icon-aircraft-mil',
+          'icon-aircraft',
+        ],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.44, 4, 0.64, 7, 0.86],
+        'icon-rotate': ['get', 'heading'],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': true,
+      },
+    });
+  }
+
+  if (!map.getLayer('entities-satellites')) {
+    map.addLayer({
+      id: 'entities-satellites',
+      type: 'symbol',
+      source: 'entities-source',
+      filter: ['==', ['get', 'layer'], 'satellites'],
+      layout: {
+        'icon-image': 'icon-satellite',
+        'icon-size': 0.9,
+        'icon-allow-overlap': true,
+      },
+    });
+  }
+
+  if (!map.getLayer('entities-cyber')) {
+    map.addLayer({
+      id: 'entities-cyber',
+      type: 'symbol',
+      source: 'entities-source',
+      filter: ['==', ['get', 'layer'], 'cyber'],
+      layout: {
+        'icon-image': [
+          'match',
+          ['get', 'severity'],
+          'CRIT',
+          'icon-cyber-crit',
+          'ELEV',
+          'icon-cyber-elev',
+          'icon-cyber-info',
+        ],
+        'icon-size': 0.9,
+        'icon-allow-overlap': true,
+      },
+    });
+  }
+
+  if (!map.getLayer('entities-recon')) {
+    map.addLayer({
+      id: 'entities-recon',
+      type: 'symbol',
+      source: 'entities-source',
+      filter: ['==', ['get', 'layer'], 'recon'],
+      layout: {
+        'icon-image': 'icon-recon',
+        'icon-size': 0.95,
+        'icon-allow-overlap': true,
+      },
+    });
+  }
+
+  if (!map.getLayer('cameras-clusters')) {
+    map.addLayer({
+      id: 'cameras-clusters',
+      type: 'circle',
+      source: 'cameras-source',
+      filter: ['has', 'point_count'],
+      paint: {
+        'circle-color': 'rgba(45, 212, 191, 0.22)',
+        'circle-stroke-color': '#2DD4BF',
+        'circle-stroke-width': 1.5,
+        'circle-radius': ['step', ['get', 'point_count'], 13, 30, 17, 120, 22, 400, 27],
+      },
+    });
+  }
+
+  if (map.getStyle()?.glyphs && !map.getLayer('cameras-cluster-count')) {
+    map.addLayer({
+      id: 'cameras-cluster-count',
+      type: 'symbol',
+      source: 'cameras-source',
+      filter: ['has', 'point_count'],
+      layout: {
+        'text-field': ['get', 'point_count_abbreviated'],
+        'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+        'text-size': 10,
+      },
+      paint: {
+        'text-color': '#E6EEF8',
+      },
+    });
+  }
+
+  if (!map.getLayer('entities-cameras')) {
+    map.addLayer({
+      id: 'entities-cameras',
+      type: 'symbol',
+      source: 'cameras-source',
+      filter: ['!', ['has', 'point_count']],
+      layout: {
+        'icon-image': [
+          'case',
+          ['==', ['get', 'isLiveVideo'], true],
+          'icon-camera-live',
+          'icon-camera',
+        ],
+        'icon-size': ['case', ['==', ['get', 'isLiveVideo'], true], 0.94, 0.78],
+        'icon-allow-overlap': true,
+      },
+    });
+  }
+
+  if (map.getStyle()?.glyphs && !map.getLayer('entities-labels')) {
+    map.addLayer({
+      id: 'entities-labels',
+      type: 'symbol',
+      source: 'entities-source',
+      minzoom: 3.3,
+      layout: {
+        'text-field': ['get', 'callsign'],
+        'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+        'text-size': 10,
+        'text-offset': [0, 1.45],
+        'text-anchor': 'top',
+        'text-optional': true,
+      },
+      paint: {
+        'text-color': '#B8CCE0',
+        'text-halo-color': '#05080D',
+        'text-halo-width': 1.2,
+      },
+    });
+  }
+
+  // Selected entity targeting reticle
+  if (!map.getLayer('selected-ring-outer')) {
+    map.addLayer({
+      id: 'selected-ring-outer',
+      type: 'circle',
+      source: 'selected-source',
+      paint: {
+        'circle-radius': 18,
+        'circle-color': 'rgba(0, 229, 255, 0.08)',
+        'circle-stroke-width': 1.75,
+        'circle-stroke-color': '#00E5FF',
+      },
+    });
+  }
+}
+
+export function MapViewport() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef(false);
+  const fallbackAppliedRef = useRef(false);
+  const activeLayersRef = useRef<string[]>([]);
+  const [styleReadyTick, setStyleReadyTick] = useState(0);
+
+  const projection = useOsintStore((s) => s.projection);
+  const showTerminator = useOsintStore((s) => s.showTerminator);
+  const showTrails = useOsintStore((s) => s.showTrails);
+  const layers = useOsintStore((s) => s.layers);
+  const filters = useOsintStore((s) => s.filters);
+  const entitiesByLayer = useOsintStore((s) => s.entitiesByLayer);
+  const snapshots = useOsintStore((s) => s.snapshots);
+  const playbackIndex = useOsintStore((s) => s.playbackIndex);
+  const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
+  const followEntityId = useOsintStore((s) => s.followEntityId);
+  const rangeRings = useOsintStore((s) => s.rangeRings);
+  const measurePoints = useOsintStore((s) => s.measurePoints);
+  const measureMode = useOsintStore((s) => s.measureMode);
+  const flyTarget = useOsintStore((s) => s.flyTarget);
+
+  // Resolve active entity snapshot (LIVE vs Playback scrubbed snapshot)
+  const activeEntitiesByLayer = useMemo(() => {
+    if (playbackIndex !== null && snapshots[playbackIndex]) {
+      return snapshots[playbackIndex].entities;
+    }
+    return entitiesByLayer;
+  }, [entitiesByLayer, playbackIndex, snapshots]);
+
+  const visibleMovingEntities = useMemo(() => {
+    const out: TrackedEntity[] = [];
+    const movingOrder: LayerId[] = ['aviation', 'satellites', 'maritime'];
+    for (const lid of movingOrder) {
+      if (!layers[lid]) continue;
+      for (const e of activeEntitiesByLayer[lid] ?? []) {
+        if (!filters.statuses[e.status]) continue;
+        if (lid === 'aviation') {
+          if (e.altitude * 3.28084 < filters.minAviationAltFt) continue;
+          const role = e.metadata.aircraftRole as string | undefined;
+          if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
+          if (filters.aviationFilter === 'MIL' && role !== 'MIL' && role !== 'DRONE') continue;
+        }
+        out.push(e);
+      }
+    }
+    return out;
+  }, [
+    activeEntitiesByLayer,
+    filters.aviationFilter,
+    filters.minAviationAltFt,
+    filters.statuses,
+    layers,
+  ]);
+
+  const visibleStaticEntities = useMemo(() => {
+    const out: TrackedEntity[] = [];
+    const staticOrder: LayerId[] = ['seismic', 'cyber', 'recon'];
+    for (const lid of staticOrder) {
+      if (!layers[lid]) continue;
+      for (const e of activeEntitiesByLayer[lid] ?? []) {
+        if (!filters.statuses[e.status]) continue;
+        if (lid === 'seismic' && (e.magnitude ?? 0) < filters.minSeismicMag) continue;
+        out.push(e);
+      }
+    }
+    return out;
+  }, [
+    activeEntitiesByLayer,
+    filters.minSeismicMag,
+    filters.statuses,
+    layers,
+  ]);
+
+  const visibleCameras = useMemo(() => {
+    if (!layers.cameras) return [];
+    return (activeEntitiesByLayer.cameras ?? []).filter(
+      (c) => filters.statuses[c.status]
+    );
+  }, [activeEntitiesByLayer.cameras, filters.statuses, layers.cameras]);
+
+  // Initialize MapLibre GL JS once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: CARTO_DARK_STYLE_URL,
+      center: [15, 20],
+      zoom: 1.85,
+      pitch: 0,
+      bearing: 0,
+      attributionControl: { compact: true },
+      maxPitch: 65,
+    });
+
+    mapRef.current = map;
+
+    const onStyleReady = () => {
+      styleReadyRef.current = true;
+      ensureOverlaySourcesAndLayers(map);
+      activeLayersRef.current = INTERACTIVE_LAYERS.filter((id) => Boolean(map.getLayer(id)));
+      try {
+        const proj = useOsintStore.getState().projection;
+        map.setProjection({ type: proj === 'globe' ? 'globe' : 'mercator' });
+      } catch {
+        // Ignore if projection unsupported on older style transition
+      }
+      setStyleReadyTick((t) => t + 1);
+    };
+
+    map.on('style.load', onStyleReady);
+
+    map.on('error', (ev) => {
+      if (!fallbackAppliedRef.current && !styleReadyRef.current) {
+        fallbackAppliedRef.current = true;
+        useOsintStore.getState().setBasemapHealthy(false);
+        map.setStyle(FALLBACK_DARK_STYLE);
+      } else if (ev?.error && String(ev.error).includes('Failed to fetch')) {
+        // Graceful fallback if tiles fail completely
+        if (!fallbackAppliedRef.current) {
+          fallbackAppliedRef.current = true;
+          useOsintStore.getState().setBasemapHealthy(false);
+          map.setStyle(FALLBACK_DARK_STYLE);
+        }
+      }
+    });
+
+    // If CARTO style takes > 5.5s (e.g. offline), swap to instant local dark tactical style
+    const styleWatchdog = window.setTimeout(() => {
+      if (!styleReadyRef.current && !fallbackAppliedRef.current) {
+        fallbackAppliedRef.current = true;
+        useOsintStore.getState().setBasemapHealthy(false);
+        map.setStyle(FALLBACK_DARK_STYLE);
+      }
+    }, 5500);
+
+    let mouseRaf = 0;
+    let latestPoint: { x: number; y: number; lat: number; lon: number } | null = null;
+
+    map.on('mousemove', (e) => {
+      latestPoint = { x: e.point.x, y: e.point.y, lat: e.lngLat.lat, lon: e.lngLat.lng };
+      if (mouseRaf) return;
+      mouseRaf = window.requestAnimationFrame(() => {
+        mouseRaf = 0;
+        if (!latestPoint) return;
+        useCursorStore.getState().setCursorCoords({
+          lat: latestPoint.lat,
+          lon: latestPoint.lon,
+        });
+
+        if (!styleReadyRef.current || map.isMoving()) return;
+        if (useOsintStore.getState().measureMode) {
+          map.getCanvas().style.cursor = 'crosshair';
+          return;
+        }
+        const activeLayers = activeLayersRef.current;
+        if (activeLayers.length === 0) return;
+        const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
+          [latestPoint.x - 7, latestPoint.y - 7],
+          [latestPoint.x + 7, latestPoint.y + 7],
+        ];
+        const hits = map.queryRenderedFeatures(bbox, { layers: activeLayers });
+        map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+      });
+    });
+
+    map.on('mouseout', () => {
+      useCursorStore.getState().setCursorCoords(null);
+    });
+
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      useOsintStore.getState().setViewport({
+        lat: c.lat,
+        lon: c.lng,
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+      });
+    });
+
+    map.on('click', (e) => {
+      if (!styleReadyRef.current) return;
+      if (useOsintStore.getState().measureMode) {
+        useOsintStore.getState().addMeasurePoint({
+          lat: e.lngLat.lat,
+          lon: e.lngLat.lng,
+        });
+        return;
+      }
+      const activeLayers = activeLayersRef.current;
+      if (activeLayers.length === 0) return;
+      const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
+        [e.point.x - 8, e.point.y - 8],
+        [e.point.x + 8, e.point.y + 8],
+      ];
+      const hits = map.queryRenderedFeatures(bbox, { layers: activeLayers });
+      if (hits.length > 0) {
+        const hit = hits[0];
+        if (hit.layer.id === 'cameras-clusters' && hit.properties?.cluster_id !== undefined) {
+          const clusterId = Number(hit.properties.cluster_id);
+          const camSrc = map.getSource('cameras-source') as maplibregl.GeoJSONSource | undefined;
+          const coords = (hit.geometry as GeoJSON.Point).coordinates as [number, number];
+          camSrc
+            ?.getClusterExpansionZoom(clusterId)
+            .then((zoom) => {
+              map.easeTo({ center: coords, zoom: Math.min(12, zoom + 0.6), duration: 650 });
+            })
+            .catch(() => {
+              map.easeTo({ center: coords, zoom: map.getZoom() + 2, duration: 650 });
+            });
+          return;
+        }
+        const entityId = hit.properties?.id as string | undefined;
+        if (entityId) {
+          useOsintStore.getState().selectEntity(entityId);
+          return;
+        }
+      }
+    });
+
+    const onMapPan = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ dx: number; dy: number }>).detail;
+      if (!detail) return;
+      map.panBy([detail.dx, detail.dy], { duration: 180 });
+    };
+    window.addEventListener('ge-map-pan', onMapPan);
+
+    return () => {
+      window.removeEventListener('ge-map-pan', onMapPan);
+      if (mouseRaf) window.cancelAnimationFrame(mouseRaf);
+      window.clearTimeout(styleWatchdog);
+      styleReadyRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // Sync 2D Mercator / 3D Globe projection
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    try {
+      map.setProjection({ type: projection === 'globe' ? 'globe' : 'mercator' });
+    } catch {
+      // Ignore projection transition errors
+    }
+  }, [projection, styleReadyTick]);
+
+  // Handle programmatic camera fly-to
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !flyTarget) return;
+    map.flyTo({
+      center: [flyTarget.lon, flyTarget.lat],
+      zoom: flyTarget.zoom ?? map.getZoom(),
+      pitch: flyTarget.pitch ?? map.getPitch(),
+      bearing: flyTarget.bearing ?? 0,
+      duration: 1100,
+      essential: true,
+    });
+  }, [flyTarget]);
+
+  // Sync Solar Day/Night Terminator every 30s or when toggled
+  useEffect(() => {
+    const updateTerminator = () => {
+      const map = mapRef.current;
+      if (!map || !styleReadyRef.current) return;
+      const src = map.getSource('terminator-source') as maplibregl.GeoJSONSource | undefined;
+      if (!src) return;
+      src.setData(showTerminator ? computeSolarTerminatorGeoJSON(new Date()) : EMPTY_FC);
+    };
+
+    updateTerminator();
+    const timer = window.setInterval(updateTerminator, 30_000);
+    return () => window.clearInterval(timer);
+  }, [showTerminator, styleReadyTick]);
+
+  // Sync Geodesic Measure Line & Endpoints
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const features: GeoJSON.Feature[] = measurePoints.map((pt) => ({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'Point', coordinates: [pt.lon, pt.lat] },
+    }));
+
+    if (measurePoints.length === 2) {
+      const [p1, p2] = measurePoints;
+      const segs = generateGreatCircleArc(p1.lon, p1.lat, p2.lon, p2.lat);
+      for (const seg of segs) {
+        features.push({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: seg },
+        });
+      }
+    }
+
+    const src = map.getSource('measure-source') as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData({ type: 'FeatureCollection', features });
+
+    map.getCanvas().style.cursor = measureMode ? 'crosshair' : 'grab';
+  }, [measureMode, measurePoints, styleReadyTick]);
+
+  // Sync clustered cameras-source ONLY when cameras list/filter changes (keeps 7,700+ cameras at 60fps!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const cameraFeatures: GeoJSON.Feature[] = [];
+    for (const c of visibleCameras) {
+      cameraFeatures.push({
+        type: 'Feature',
+        properties: {
+          id: c.id,
+          layer: 'cameras',
+          callsign: c.callsign,
+          isLiveVideo: Boolean(c.camera?.isLiveVideo),
+        },
+        geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
+      });
+    }
+
+    const src = map.getSource('cameras-source') as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData({ type: 'FeatureCollection', features: cameraFeatures });
+  }, [visibleCameras, styleReadyTick]);
+
+  // Sync camera FOV cones & selected camera ring
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const fovFeatures: GeoJSON.Feature[] = [];
+    const zoom = map.getZoom();
+
+    for (const c of visibleCameras) {
+      const isSelected = c.id === selectedEntityId;
+      if (c.camera && (isSelected || (zoom >= 6.0 && fovFeatures.length < 24))) {
+        const halfFov = c.camera.fovDeg / 2;
+        const coneCoords: Array<[number, number]> = [[c.lon, c.lat]];
+        const steps = 12;
+        for (let i = 0; i <= steps; i++) {
+          const ang = c.heading - halfFov + (i / steps) * c.camera.fovDeg;
+          coneCoords.push(destinationPoint(c.lat, c.lon, ang, c.camera.rangeKm));
+        }
+        coneCoords.push([c.lon, c.lat]);
+        fovFeatures.push({
+          type: 'Feature',
+          properties: { id: c.id, selected: isSelected },
+          geometry: { type: 'Polygon', coordinates: [coneCoords] },
+        });
+      }
+    }
+
+    const src = map.getSource('camera-fov-source') as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData({ type: 'FeatureCollection', features: fovFeatures });
+  }, [visibleCameras, selectedEntityId, styleReadyTick]);
+
+  // Sync static overlays (seismic, cyber/recon great-circle arcs, operator range rings, sat footprint)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const seismicFeatures: GeoJSON.Feature[] = [];
+    const arcFeatures: GeoJSON.Feature[] = [];
+    const ringFeatures: GeoJSON.Feature[] = [];
+
+    for (const e of visibleStaticEntities) {
+      if (e.layer === 'seismic') {
+        const color =
+          e.severity === 'CRIT'
+            ? '#FF3B5C'
+            : e.severity === 'ELEV'
+              ? '#FFB020'
+              : '#FACC15';
+        seismicFeatures.push({
+          type: 'Feature',
+          properties: {
+            id: e.id,
+            callsign: e.callsign,
+            magnitude: e.magnitude ?? 3.5,
+            color,
+          },
+          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+        });
+      }
+
+      if ((e.layer === 'cyber' || e.layer === 'recon') && e.arcTarget) {
+        const arcSegs = generateGreatCircleArc(
+          e.lon,
+          e.lat,
+          e.arcTarget.lon,
+          e.arcTarget.lat
+        );
+        const arcColor =
+          e.layer === 'recon'
+            ? '#38BDF8'
+            : e.severity === 'CRIT'
+              ? '#FF3B5C'
+              : e.severity === 'ELEV'
+                ? '#FFB020'
+                : '#00E5FF';
+        for (const seg of arcSegs) {
+          arcFeatures.push({
+            type: 'Feature',
+            properties: { color: arcColor },
+            geometry: { type: 'LineString', coordinates: seg },
+          });
+        }
+      }
+    }
+
+    const selectedSat = selectedEntityId
+      ? visibleMovingEntities.find(
+          (e) => e.id === selectedEntityId && e.layer === 'satellites' && e.footprintKm
+        )
+      : undefined;
+    if (selectedSat?.footprintKm) {
+      ringFeatures.push({
+        type: 'Feature',
+        properties: { color: '#A855F7', fillOpacity: 0.08 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            generateCircleRing(selectedSat.lon, selectedSat.lat, selectedSat.footprintKm, 72),
+          ],
+        },
+      });
+    }
+
+    for (const ring of rangeRings) {
+      ringFeatures.push({
+        type: 'Feature',
+        properties: { color: '#00E5FF', fillOpacity: 0.06 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [generateCircleRing(ring.lon, ring.lat, ring.radiusKm, 72)],
+        },
+      });
+    }
+
+    const setSrc = (name: string, features: GeoJSON.Feature[]) => {
+      const src = map.getSource(name) as maplibregl.GeoJSONSource | undefined;
+      if (src) src.setData({ type: 'FeatureCollection', features });
+    };
+
+    setSrc('seismic-source', seismicFeatures);
+    setSrc('arcs-source', arcFeatures);
+    setSrc('range-rings-source', ringFeatures);
+  }, [visibleStaticEntities, visibleMovingEntities, rangeRings, selectedEntityId, styleReadyTick]);
+
+  // Sync dynamic WebGL GeoJSON entity sources cleanly
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const entityFeatures: GeoJSON.Feature[] = [];
+    const trailFeatures: GeoJSON.Feature[] = [];
+    const vectorFeatures: GeoJSON.Feature[] = [];
+    const selectedFeatures: GeoJSON.Feature[] = [];
+
+    let selectedEntity: TrackedEntity | undefined;
+
+    for (const c of visibleCameras) {
+      if (c.id === selectedEntityId) {
+        selectedEntity = c;
+        selectedFeatures.push({
+          type: 'Feature',
+          properties: { id: c.id },
+          geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
+        });
+        break;
+      }
+    }
+
+    for (const e of visibleStaticEntities) {
+      if (e.id === selectedEntityId) {
+        selectedEntity = e;
+        selectedFeatures.push({
+          type: 'Feature',
+          properties: { id: e.id },
+          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+        });
+      }
+      if (e.layer !== 'seismic') {
+        entityFeatures.push({
+          type: 'Feature',
+          properties: {
+            id: e.id,
+            layer: e.layer,
+            callsign: e.callsign,
+            classification: e.classification,
+            severity: e.severity,
+            heading: e.heading,
+          },
+          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+        });
+      }
+    }
+
+    for (const e of visibleMovingEntities) {
+      if (e.id === selectedEntityId) {
+        selectedEntity = e;
+        selectedFeatures.push({
+          type: 'Feature',
+          properties: { id: e.id },
+          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+        });
+      }
+
+      entityFeatures.push({
+        type: 'Feature',
+        properties: {
+          id: e.id,
+          layer: e.layer,
+          callsign: e.callsign,
+          classification: e.classification,
+          aircraftRole: (e.metadata.aircraftRole as string | undefined) ?? 'CIVIL',
+          severity: e.severity,
+          heading: e.heading,
+        },
+        geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+      });
+
+      // Velocity heading vectors (always shown for MIL/DRONE/selected; underway ships/civil air when zoomed in)
+      const isSelected = e.id === selectedEntityId;
+      const role = e.metadata.aircraftRole as string | undefined;
+      const zoom = map.getZoom();
+      const drawVector =
+        (e.layer === 'maritime' &&
+          e.speed >= 0.5 &&
+          (e.classification === 'MIL' || isSelected || zoom >= 4.5)) ||
+        (e.layer === 'aviation' &&
+          (role === 'MIL' || role === 'DRONE' || isSelected || zoom >= 5.2));
+
+      if (drawVector) {
+        const vecKm = e.layer === 'aviation' ? 42 : 16;
+        const tip = destinationPoint(e.lat, e.lon, e.heading, vecKm);
+        if (Math.abs(tip[0] - e.lon) < 180) {
+          vectorFeatures.push({
+            type: 'Feature',
+            properties: {
+              color:
+                e.layer === 'maritime'
+                  ? e.classification === 'MIL'
+                    ? '#FFB020'
+                    : '#00FF9C'
+                  : role === 'DRONE'
+                    ? '#FF4D6D'
+                    : e.classification === 'MIL' || e.classification === 'GOV'
+                      ? '#FFB020'
+                      : '#00E5FF',
+            },
+            geometry: {
+              type: 'LineString',
+              coordinates: [[e.lon, e.lat], tip],
+            },
+          });
+        }
+      }
+
+      // Trails & Satellite Orbital Paths
+      if ((showTrails || isSelected) && e.trail && e.trail.length > 1) {
+        const segs = splitAntiMeridianLine(e.trail);
+        for (const seg of segs) {
+          trailFeatures.push({
+            type: 'Feature',
+            properties: {
+              color:
+                e.layer === 'maritime'
+                  ? '#00FF9C'
+                  : role === 'DRONE'
+                    ? '#FF4D6D'
+                    : e.classification === 'MIL'
+                      ? '#FFB020'
+                      : '#00E5FF',
+              width: isSelected ? 2.2 : 1.15,
+              opacity: isSelected ? 0.88 : 0.36,
+            },
+            geometry: { type: 'LineString', coordinates: seg },
+          });
+        }
+      }
+
+      if (e.layer === 'satellites' && e.orbitPath && e.orbitPath.length > 1) {
+        if (showTrails || isSelected) {
+          const segs = splitAntiMeridianLine(e.orbitPath);
+          for (const seg of segs) {
+            trailFeatures.push({
+              type: 'Feature',
+              properties: {
+                color: '#A855F7',
+                width: isSelected ? 2.1 : 1.0,
+                opacity: isSelected ? 0.85 : 0.28,
+              },
+              geometry: { type: 'LineString', coordinates: seg },
+            });
+          }
+        }
+      }
+    }
+
+    const setSrc = (name: string, features: GeoJSON.Feature[]) => {
+      const src = map.getSource(name) as maplibregl.GeoJSONSource | undefined;
+      if (src) src.setData({ type: 'FeatureCollection', features });
+    };
+
+    setSrc('entities-source', entityFeatures);
+    setSrc('trails-source', trailFeatures);
+    setSrc('vectors-source', vectorFeatures);
+    setSrc('selected-source', selectedFeatures);
+
+    // Follow camera lock
+    if (followEntityId && selectedEntity && selectedEntity.id === followEntityId) {
+      map.easeTo({
+        center: [selectedEntity.lon, selectedEntity.lat],
+        duration: 950,
+      });
+    }
+  }, [
+    visibleMovingEntities,
+    visibleStaticEntities,
+    visibleCameras,
+    selectedEntityId,
+    followEntityId,
+    showTrails,
+    styleReadyTick,
+  ]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="absolute inset-0 w-full h-full bg-[#05080D]"
+      data-testid="map-viewport"
+    />
+  );
+}
