@@ -14,17 +14,21 @@ import type {
   SeverityLevel,
   TelemetrySnapshot,
   TrackedEntity,
+  WatchZone,
 } from '../types/osint';
 
 export type InspectorTab = 'inspector' | 'feed' | 'air' | 'cams' | 'vehicle' | 'recon';
 
 export type AviationRoleFilter = 'ALL' | 'CIVIL' | 'MIL' | 'DRONE';
 
+export type SatelliteOriginFilter = 'ALL' | 'US' | 'CN' | 'EU' | 'RU' | 'IN' | 'JP' | 'OTHER';
+
 export type OpMode = 'ALL' | 'AIRSPACE' | 'MARITIME' | 'CYBER';
 
 export interface FilterState {
   minAviationAltFt: number;
   aviationFilter: AviationRoleFilter;
+  satelliteOriginFilter: SatelliteOriginFilter;
   minSeismicMag: number;
   statuses: Record<EntityStatus, boolean>;
 }
@@ -55,6 +59,27 @@ function loadInitialWatchlist(): WatchlistItem[] {
 function saveWatchlist(items: WatchlistItem[]) {
   try {
     localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const WATCHZONES_STORAGE_KEY = 'bw_watchzones_v1';
+
+function loadInitialWatchZones(): WatchZone[] {
+  try {
+    const raw = localStorage.getItem(WATCHZONES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as WatchZone[]).slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWatchZones(items: WatchZone[]) {
+  try {
+    localStorage.setItem(WATCHZONES_STORAGE_KEY, JSON.stringify(items));
   } catch {
     // Ignore storage quota errors
   }
@@ -121,6 +146,7 @@ interface OsintStore {
   filters: FilterState;
   setMinAviationAltFt: (ft: number) => void;
   setAviationFilter: (role: AviationRoleFilter) => void;
+  setSatelliteOriginFilter: (origin: SatelliteOriginFilter) => void;
   setMinSeismicMag: (mag: number) => void;
   toggleStatusFilter: (status: EntityStatus) => void;
 
@@ -143,6 +169,14 @@ interface OsintStore {
   addRangeRing: (ring: Omit<RangeRing, 'id'>) => void;
   removeRangeRing: (id: string) => void;
   clearRangeRings: () => void;
+
+  // Geospatial Watch Zones (live geofence monitoring)
+  watchZones: WatchZone[];
+  watchZoneDrawRadiusKm: number | null;
+  setWatchZoneDrawRadiusKm: (radiusKm: number | null) => void;
+  addWatchZone: (zone: Omit<WatchZone, 'id' | 'createdAt'>) => void;
+  removeWatchZone: (id: string) => void;
+  clearWatchZones: () => void;
 
   // OSINT ticker & recon history
   events: OsintEvent[];
@@ -362,6 +396,7 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
   filters: {
     minAviationAltFt: 0,
     aviationFilter: 'ALL',
+    satelliteOriginFilter: 'ALL',
     minSeismicMag: 4.0,
     statuses: {
       ACTIVE: true,
@@ -374,6 +409,8 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
     set((s) => ({ filters: { ...s.filters, minAviationAltFt: ft } })),
   setAviationFilter: (aviationFilter) =>
     set((s) => ({ filters: { ...s.filters, aviationFilter } })),
+  setSatelliteOriginFilter: (satelliteOriginFilter) =>
+    set((s) => ({ filters: { ...s.filters, satelliteOriginFilter } })),
   setMinSeismicMag: (mag) =>
     set((s) => ({ filters: { ...s.filters, minSeismicMag: mag } })),
   toggleStatusFilter: (status) =>
@@ -473,6 +510,33 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
   removeRangeRing: (id) =>
     set((s) => ({ rangeRings: s.rangeRings.filter((r) => r.id !== id) })),
   clearRangeRings: () => set({ rangeRings: [] }),
+
+  watchZones: loadInitialWatchZones(),
+  watchZoneDrawRadiusKm: null,
+  setWatchZoneDrawRadiusKm: (radiusKm) => set({ watchZoneDrawRadiusKm: radiusKm }),
+  addWatchZone: (zone) =>
+    set((s) => {
+      const next: WatchZone[] = [
+        {
+          ...zone,
+          id: `wz-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          createdAt: Date.now(),
+        },
+        ...s.watchZones,
+      ].slice(0, 8);
+      saveWatchZones(next);
+      return { watchZones: next, watchZoneDrawRadiusKm: null };
+    }),
+  removeWatchZone: (id) =>
+    set((s) => {
+      const next = s.watchZones.filter((z) => z.id !== id);
+      saveWatchZones(next);
+      return { watchZones: next };
+    }),
+  clearWatchZones: () => {
+    saveWatchZones([]);
+    set({ watchZones: [], watchZoneDrawRadiusKm: null });
+  },
 
   events: [],
   setEvents: (events) => set({ events }),

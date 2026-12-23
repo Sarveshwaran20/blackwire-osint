@@ -45,6 +45,7 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
   const filters = useOsintStore((s) => s.filters);
   const setMinAviationAltFt = useOsintStore((s) => s.setMinAviationAltFt);
   const setAviationFilter = useOsintStore((s) => s.setAviationFilter);
+  const setSatelliteOriginFilter = useOsintStore((s) => s.setSatelliteOriginFilter);
   const setMinSeismicMag = useOsintStore((s) => s.setMinSeismicMag);
   const toggleStatusFilter = useOsintStore((s) => s.toggleStatusFilter);
   const showTrails = useOsintStore((s) => s.showTrails);
@@ -245,6 +246,44 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
                     key={opt.id}
                     type="button"
                     onClick={() => setAviationFilter(opt.id)}
+                    className={`py-1 rounded-[2px] border font-mono-tac text-[8px] text-center transition-colors ${
+                      active
+                        ? 'border-[#2C3E52] bg-[#06090D]'
+                        : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                    }`}
+                    style={{ color: active ? opt.color : undefined }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex justify-between font-mono-tac text-[9px] mb-1">
+              <span className="text-[#64768A]">SATELLITE ORIGIN</span>
+              <span className="text-[#A855F7]">{filters.satelliteOriginFilter}</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: 'ALL', label: 'ALL', color: '#A855F7' },
+                  { id: 'US', label: 'US', color: '#38BDF8' },
+                  { id: 'CN', label: 'CN', color: '#FF4D6D' },
+                  { id: 'EU', label: 'EU', color: '#00D084' },
+                  { id: 'RU', label: 'RU', color: '#FFB020' },
+                  { id: 'IN', label: 'IN', color: '#FB923C' },
+                  { id: 'JP', label: 'JP', color: '#F472B6' },
+                  { id: 'OTHER', label: 'OTH', color: '#C084FC' },
+                ] as const
+              ).map((opt) => {
+                const active = filters.satelliteOriginFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSatelliteOriginFilter(opt.id)}
                     className={`py-1 rounded-[2px] border font-mono-tac text-[8px] text-center transition-colors ${
                       active
                         ? 'border-[#2C3E52] bg-[#06090D]'

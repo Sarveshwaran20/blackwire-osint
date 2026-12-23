@@ -113,6 +113,15 @@ export interface RangeRing {
   label: string;
 }
 
+export interface WatchZone {
+  id: string;
+  label: string;
+  lat: number;
+  lon: number;
+  radiusKm: number;
+  createdAt: number;
+}
+
 export interface ReconResult {
   id: string;
   query: string;

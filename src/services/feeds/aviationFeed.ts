@@ -12,30 +12,31 @@ const ADSB_LOL_BASE = '/api/adsb-lol';
 const ADSB_FI_BASE = '/api/adsb-fi';
 const AIRLABS_FLIGHTS_URL = '/api/airlabs/flights';
 
-// Strategic global airspace hubs alternating cleanly between adsb.fi & adsb.lol (~1.8s load)
+// Global aviation sectors queried sequentially on adsb.fi (spaced ~1.1s apart to avoid 429 rate limits)
+// preserving adsb.lol's strict 500/day quota for MIL & LADD tracks.
 const GLOBAL_ADSB_HUBS: ReadonlyArray<{
   name: string;
   lat: number;
   lon: number;
   distNm: number;
-  source: 'fi' | 'lol';
 }> = [
-  { name: 'Iberia/Lisbon', lat: 39.2, lon: -7.5, distNm: 250, source: 'lol' },
-  { name: 'London/UK', lat: 51.5, lon: -0.5, distNm: 250, source: 'fi' },
-  { name: 'Frankfurt/EU', lat: 50.0, lon: 8.6, distNm: 250, source: 'lol' },
-  { name: 'Istanbul/EMed', lat: 41.0, lon: 29.0, distNm: 250, source: 'fi' },
-  { name: 'NewYork/USEast', lat: 40.7, lon: -74.0, distNm: 250, source: 'fi' },
-  { name: 'Chicago/Midwest', lat: 41.9, lon: -87.9, distNm: 250, source: 'lol' },
-  { name: 'Miami/Caribbean', lat: 25.8, lon: -80.3, distNm: 250, source: 'fi' },
-  { name: 'LosAngeles/USWest', lat: 34.0, lon: -118.2, distNm: 250, source: 'lol' },
-  { name: 'SaoPaulo/LatAm', lat: -23.5, lon: -46.6, distNm: 250, source: 'fi' },
-  { name: 'Dubai/Gulf', lat: 25.2, lon: 55.3, distNm: 250, source: 'fi' },
-  { name: 'Delhi/NorthIndia', lat: 28.6, lon: 77.2, distNm: 250, source: 'fi' },
-  { name: 'Mumbai/WestIndia', lat: 19.1, lon: 72.9, distNm: 250, source: 'lol' },
-  { name: 'Bengaluru/SouthIndia', lat: 13.0, lon: 77.6, distNm: 250, source: 'fi' },
-  { name: 'Singapore/SEA', lat: 1.4, lon: 103.9, distNm: 250, source: 'lol' },
-  { name: 'Tokyo/EastAsia', lat: 35.6, lon: 139.8, distNm: 250, source: 'lol' },
-  { name: 'Sydney/Oceania', lat: -33.9, lon: 151.2, distNm: 250, source: 'fi' },
+  { name: 'London/EU-W', lat: 51.5, lon: -0.5, distNm: 250 },
+  { name: 'NewYork/US-E', lat: 40.7, lon: -74.0, distNm: 250 },
+  { name: 'Frankfurt/EU-C', lat: 50.0, lon: 8.6, distNm: 250 },
+  { name: 'Chicago/Midwest', lat: 41.9, lon: -87.9, distNm: 250 },
+  { name: 'Iberia/Lisbon', lat: 39.2, lon: -7.5, distNm: 250 },
+  { name: 'Dallas/SouthUS', lat: 32.8, lon: -96.8, distNm: 250 },
+  { name: 'LosAngeles/US-W', lat: 34.0, lon: -118.2, distNm: 250 },
+  { name: 'Miami/Caribbean', lat: 25.8, lon: -80.3, distNm: 250 },
+  { name: 'Istanbul/EMed', lat: 41.0, lon: 29.0, distNm: 250 },
+  { name: 'Dubai/Gulf', lat: 25.2, lon: 55.3, distNm: 250 },
+  { name: 'Mumbai/India', lat: 19.1, lon: 72.9, distNm: 250 },
+  { name: 'Delhi/India', lat: 28.6, lon: 77.2, distNm: 250 },
+  { name: 'Bengaluru/India', lat: 13.0, lon: 77.6, distNm: 250 },
+  { name: 'Singapore/SEA', lat: 1.4, lon: 103.9, distNm: 250 },
+  { name: 'Tokyo/EastAsia', lat: 35.6, lon: 139.8, distNm: 250 },
+  { name: 'SaoPaulo/LatAm', lat: -23.5, lon: -46.6, distNm: 250 },
+  { name: 'Sydney/Oceania', lat: -33.9, lon: 151.2, distNm: 250 },
 ];
 
 const UAV_TYPE_CODES = new Set([
@@ -112,13 +113,13 @@ function isMilitaryHex(hex: string): boolean {
   const n = Number.parseInt(hex, 16);
   if (Number.isNaN(n)) return false;
   return (
-    (n >= 0xae0000 && n <= 0xafffff) || // US DoD
-    (n >= 0x43c000 && n <= 0x43cfff) || // UK RAF
-    (n >= 0x3ea000 && n <= 0x3ebfff) || // German Luftwaffe
-    (n >= 0x3aa000 && n <= 0x3affff) || // French Air Force
-    (n >= 0x33ff00 && n <= 0x33ffff) || // Italian Air Force
-    (n >= 0xc2a000 && n <= 0xc2bfff) || // RCAF Canada
-    (n >= 0x7cf800 && n <= 0x7cffff) // RAAF Australia
+    (n >= 0xae0000 && n <= 0xafffff) ||
+    (n >= 0x43c000 && n <= 0x43cfff) ||
+    (n >= 0x3ea000 && n <= 0x3ebfff) ||
+    (n >= 0x3aa000 && n <= 0x3affff) ||
+    (n >= 0x33ff00 && n <= 0x33ffff) ||
+    (n >= 0xc2a000 && n <= 0xc2bfff) ||
+    (n >= 0x7cf800 && n <= 0x7cffff)
   );
 }
 
@@ -221,13 +222,25 @@ type OpenSkyStateRow = [
   number | null,
 ];
 
+interface AdsbBatch {
+  items: AdsbAircraftRaw[];
+  isMilFeed: boolean;
+  provider: string;
+}
+
 let cachedLiveResult: { timestamp: number; data: FeedFetchResult<TrackedEntity> } | null = null;
 let cachedOpenSkyStates: { timestamp: number; states: OpenSkyStateRow[] } | null = null;
+let cachedAdsbLolMil: { timestamp: number; ac: AdsbAircraftRaw[] } | null = null;
+let cachedAdsbLolLadd: { timestamp: number; ac: AdsbAircraftRaw[] } | null = null;
 let openSkyInFlight: Promise<OpenSkyStateRow[] | null> | null = null;
-let openSkyRateLimitedUntil = 0;
+let openSkyBackoffUntil = 0;
 let openSkyTokenCache: { token: string; expiresAt: number; credKey: string } | null = null;
 let asyncMergeListener: ((res: FeedFetchResult<TrackedEntity>) => void) | null = null;
 let focusPoint: { lat: number; lon: number } = { lat: 38.7, lon: -9.1 };
+let hubSweepInFlight = false;
+
+// Preserve verified live aircraft across staggered hub sweeps (4-minute TTL)
+const liveEntityPool = new Map<string, TrackedEntity>();
 
 export function setAviationFocusPoint(lat: number, lon: number) {
   if (Number.isFinite(lat) && Number.isFinite(lon)) {
@@ -242,15 +255,18 @@ export function onAviationBackgroundMerge(cb: ((res: FeedFetchResult<TrackedEnti
 export function resetAviationCache() {
   cachedLiveResult = null;
   cachedOpenSkyStates = null;
-  openSkyRateLimitedUntil = 0;
+  cachedAdsbLolMil = null;
+  cachedAdsbLolLadd = null;
+  openSkyBackoffUntil = 0;
   openSkyTokenCache = null;
+  liveEntityPool.clear();
 }
 
 const DEG_TO_RAD = Math.PI / 180;
 
 export function advanceAviationFleet(
   current: TrackedEntity[],
-  dtSeconds = 2.2
+  dtSeconds = 4.0
 ): TrackedEntity[] {
   if (current.length === 0) return current;
   const now = Date.now();
@@ -258,13 +274,7 @@ export function advanceAviationFleet(
 
   for (let i = 0; i < current.length; i++) {
     const ac = current[i];
-    if (ac.status === 'STATIONARY' || ac.speed < 15) {
-      out[i] = ac;
-      continue;
-    }
-
-    // Clamp kinematic extrapolation max age to 90s since last real transponder fix
-    if (now - ac.timestamp > 90_000) {
+    if (ac.status === 'STATIONARY' || ac.speed < 15 || now - ac.timestamp > 120_000) {
       out[i] = ac;
       continue;
     }
@@ -299,6 +309,8 @@ export function advanceAviationFleet(
 
   return out;
 }
+
+const delay = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 async function fetchJsonSafe(url: string, timeoutMs = 8000): Promise<unknown | null> {
   try {
@@ -361,10 +373,10 @@ async function getOpenSkyBearerToken(): Promise<string | null> {
 
 async function fetchOpenSkyStates(): Promise<OpenSkyStateRow[] | null> {
   const now = Date.now();
-  if (cachedOpenSkyStates && now - cachedOpenSkyStates.timestamp < 55_000) {
+  if (cachedOpenSkyStates && now - cachedOpenSkyStates.timestamp < 90_000) {
     return cachedOpenSkyStates.states;
   }
-  if (now < openSkyRateLimitedUntil) {
+  if (now < openSkyBackoffUntil) {
     return cachedOpenSkyStates?.states ?? null;
   }
   if (openSkyInFlight) {
@@ -377,14 +389,17 @@ async function fetchOpenSkyStates(): Promise<OpenSkyStateRow[] | null> {
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetchWithTimeout(OPENSKY_PROXY_URL, 26_000, { headers });
-      if (res.status === 429) {
-        openSkyRateLimitedUntil = Date.now() + 120_000;
+      const res = await fetchWithTimeout(OPENSKY_PROXY_URL, 11_000, { headers });
+      if (!res.ok) {
+        // Back off for 5 minutes on 429/503/ETIMEDOUT instead of spamming Vite proxy
+        openSkyBackoffUntil = Date.now() + 300_000;
         return cachedOpenSkyStates?.states ?? null;
       }
-      if (!res.ok) return cachedOpenSkyStates?.states ?? null;
       const ct = res.headers.get('content-type') ?? '';
-      if (!ct.includes('json')) return cachedOpenSkyStates?.states ?? null;
+      if (!ct.includes('json')) {
+        openSkyBackoffUntil = Date.now() + 300_000;
+        return cachedOpenSkyStates?.states ?? null;
+      }
       const json = (await res.json()) as { states?: OpenSkyStateRow[] };
       const states = Array.isArray(json.states) ? json.states : [];
       if (states.length > 0) {
@@ -392,6 +407,7 @@ async function fetchOpenSkyStates(): Promise<OpenSkyStateRow[] | null> {
       }
       return states;
     } catch {
+      openSkyBackoffUntil = Date.now() + 300_000;
       return cachedOpenSkyStates?.states ?? null;
     } finally {
       openSkyInFlight = null;
@@ -401,16 +417,21 @@ async function fetchOpenSkyStates(): Promise<OpenSkyStateRow[] | null> {
   return openSkyInFlight;
 }
 
-function buildMergedAircraftMap(params: {
+function mergeIntoLivePool(params: {
   openSkyStates: OpenSkyStateRow[];
-  adsbBatches: Array<{ items: AdsbAircraftRaw[]; isMilFeed: boolean; provider: string }>;
+  adsbBatches: AdsbBatch[];
   airLabsFlights: AirLabsFlightRaw[];
   now: number;
 }): TrackedEntity[] {
   const { openSkyStates, adsbBatches, airLabsFlights, now } = params;
-  const byHex = new Map<string, TrackedEntity>();
 
-  // 1. Ingest OpenSky global airborne state vectors
+  // Prune stale tracks older than 4.5 minutes
+  for (const [hex, ent] of liveEntityPool) {
+    if (now - ent.timestamp > 270_000) {
+      liveEntityPool.delete(hex);
+    }
+  }
+
   for (let i = 0; i < openSkyStates.length; i++) {
     const s = openSkyStates[i];
     const hex = (s[0] ?? '').toLowerCase().trim();
@@ -425,11 +446,7 @@ function buildMergedAircraftMap(params: {
     const speedKts = Math.round((s[9] ?? 190) * 1.94384);
     const heading = Math.round(s[10] ?? 0);
     const openSkyCategory = typeof s[17] === 'number' ? s[17] : null;
-    const role = classifyAircraftRole({
-      hex,
-      callsign,
-      openSkyCategory,
-    });
+    const role = classifyAircraftRole({ hex, callsign, openSkyCategory });
 
     const classification: EntityClassification =
       role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
@@ -444,7 +461,7 @@ function buildMergedAircraftMap(params: {
           ]
         : undefined;
 
-    byHex.set(hex, {
+    liveEntityPool.set(hex, {
       id: `ac-${hex}`,
       layer: 'aviation',
       callsign,
@@ -479,14 +496,13 @@ function buildMergedAircraftMap(params: {
     });
   }
 
-  // 2. Merge & enrich with adsb.fi & adsb.lol (real registration, ICAO aircraft type, description)
   for (const batch of adsbBatches) {
     for (const ac of batch.items) {
       const hex = (ac.hex ?? '').toLowerCase().trim();
       if (!hex || ac.lat === undefined || ac.lon === undefined) continue;
       if (ac.alt_baro === 'ground') continue;
 
-      const existing = byHex.get(hex);
+      const existing = liveEntityPool.get(hex);
       const flightTrim = (ac.flight ?? '').trim();
       const regTrim = (ac.r ?? '').trim();
       const existingReal =
@@ -539,7 +555,7 @@ function buildMergedAircraftMap(params: {
           ? `${prevProvider} + ${batch.provider}`
           : prevProvider ?? batch.provider;
 
-      byHex.set(hex, {
+      liveEntityPool.set(hex, {
         id: `ac-${hex}`,
         layer: 'aviation',
         callsign,
@@ -579,13 +595,12 @@ function buildMergedAircraftMap(params: {
     }
   }
 
-  // 3. Optional AirLabs API enrichment (commercial IATA flight numbers + origin/destination pairs)
   for (const f of airLabsFlights) {
     const hex = (f.hex ?? '').toLowerCase().trim();
     if (!hex || typeof f.lat !== 'number' || typeof f.lng !== 'number') continue;
     if (f.status === 'landed') continue;
 
-    const existing = byHex.get(hex);
+    const existing = liveEntityPool.get(hex);
     const callsign =
       (f.flight_iata ?? f.flight_icao ?? existing?.callsign ?? f.reg_number ?? '').trim() ||
       `ICAO-${hex.toUpperCase()}`;
@@ -596,7 +611,7 @@ function buildMergedAircraftMap(params: {
       typeof f.speed === 'number' ? Math.round(f.speed * 0.539957) : existing?.speed ?? 440;
     const heading = typeof f.dir === 'number' ? Math.round(f.dir) : existing?.heading ?? 0;
 
-    byHex.set(hex, {
+    liveEntityPool.set(hex, {
       id: `ac-${hex}`,
       layer: 'aviation',
       callsign,
@@ -638,47 +653,65 @@ function buildMergedAircraftMap(params: {
     });
   }
 
-  return Array.from(byHex.values());
+  return Array.from(liveEntityPool.values());
+}
+
+function buildResultSummary(items: TrackedEntity[], latencyMs: number): FeedFetchResult<TrackedEntity> {
+  const milCount = items.filter((a) => a.metadata.aircraftRole === 'MIL').length;
+  const droneCount = items.filter((a) => a.metadata.aircraftRole === 'DRONE').length;
+  const sourcesList = [
+    cachedOpenSkyStates?.states.length ? 'OpenSky' : null,
+    'adsb.fi',
+    cachedAdsbLolMil?.ac.length ? 'adsb.lol' : null,
+  ]
+    .filter(Boolean)
+    .join(' + ');
+
+  return {
+    items,
+    source: 'LIVE',
+    latencyMs,
+    message: `${sourcesList} (${items.length.toLocaleString()} live · ${milCount} MIL · ${droneCount} UAV)`,
+  };
 }
 
 export const aviationFeedAdapter: FeedAdapter<TrackedEntity> = {
   key: 'aviation',
 
-  // Strict live-source policy: never synthesize made-up flight names or corridors
   generateFallbackData(): TrackedEntity[] {
     return cachedLiveResult?.data.items ?? [];
   },
 
   async fetchLive(): Promise<FeedFetchResult<TrackedEntity>> {
     const now = Date.now();
-    if (cachedLiveResult && now - cachedLiveResult.timestamp < 36_000) {
+    if (cachedLiveResult && now - cachedLiveResult.timestamp < 55_000) {
       return cachedLiveResult.data;
     }
 
     const started = performance.now();
     const { airlabsApiKey } = getTrustedApiKeys();
 
-    // Start OpenSky global fetch concurrently (non-blocking if OpenSky is slow, merges on arrival)
+    // OpenSky runs asynchronously with 5-min backoff if unreachable (no Vite log spam)
     const openSkyPromise = fetchOpenSkyStates();
 
-    // Query fast live exchanges + global hubs + active map focus sector (~1.5s response)
-    const hubRequests = GLOBAL_ADSB_HUBS.map((hub) => {
-      const base = hub.source === 'fi' ? ADSB_FI_BASE : ADSB_LOL_BASE;
-      const label = hub.source === 'fi' ? 'adsb.fi' : 'adsb.lol';
-      return fetchJsonSafe(`${base}/lat/${hub.lat}/lon/${hub.lon}/dist/${hub.distNm}`, 7000).then(
-        (raw) => ({ items: extractAdsbArray(raw), isMilFeed: false, provider: label })
-      );
-    });
+    // Cache adsb.lol /mil and /ladd for 3 minutes to respect its 500 req/day quota cleanly
+    const lolMilPromise =
+      cachedAdsbLolMil && now - cachedAdsbLolMil.timestamp < 180_000
+        ? Promise.resolve(cachedAdsbLolMil.ac)
+        : fetchJsonSafe(`${ADSB_LOL_BASE}/mil`, 7000).then((raw) => {
+            const ac = extractAdsbArray(raw);
+            if (ac.length > 0) cachedAdsbLolMil = { timestamp: Date.now(), ac };
+            return ac;
+          });
 
-    const nearExistingHub = GLOBAL_ADSB_HUBS.some(
-      (h) => Math.hypot(h.lat - focusPoint.lat, h.lon - focusPoint.lon) < 2.6
-    );
-    const viewportFocusPromise = nearExistingHub
-      ? Promise.resolve({ items: [] as AdsbAircraftRaw[], isMilFeed: false, provider: 'adsb.lol' })
-      : fetchJsonSafe(
-          `${ADSB_LOL_BASE}/lat/${focusPoint.lat.toFixed(2)}/lon/${focusPoint.lon.toFixed(2)}/dist/250`,
-          6500
-        ).then((raw) => ({ items: extractAdsbArray(raw), isMilFeed: false, provider: 'adsb.lol' }));
+    const lolLaddPromise =
+      cachedAdsbLolLadd && now - cachedAdsbLolLadd.timestamp < 180_000
+        ? Promise.resolve(cachedAdsbLolLadd.ac)
+        : fetchJsonSafe(`${ADSB_LOL_BASE}/ladd`, 7000).then((raw) => {
+            const ac = extractAdsbArray(raw);
+            if (ac.length > 0) cachedAdsbLolLadd = { timestamp: Date.now(), ac };
+            return ac;
+          });
 
     const airLabsPromise = airlabsApiKey
       ? fetchJsonSafe(`${AIRLABS_FLIGHTS_URL}?api_key=${encodeURIComponent(airlabsApiKey)}`, 9000).then(
@@ -686,64 +719,94 @@ export const aviationFeedAdapter: FeedAdapter<TrackedEntity> = {
         )
       : Promise.resolve<AirLabsFlightRaw[]>([]);
 
-    const fastBatches = await Promise.all([
-      fetchJsonSafe(`${ADSB_FI_BASE}/mil`, 7000).then((raw) => ({
-        items: extractAdsbArray(raw),
-        isMilFeed: true,
-        provider: 'adsb.fi MIL',
-      })),
-      fetchJsonSafe(`${ADSB_LOL_BASE}/mil`, 7000).then((raw) => ({
-        items: extractAdsbArray(raw),
-        isMilFeed: true,
-        provider: 'adsb.lol MIL',
-      })),
-      fetchJsonSafe(`${ADSB_LOL_BASE}/ladd`, 7000).then((raw) => ({
-        items: extractAdsbArray(raw),
-        isMilFeed: false,
-        provider: 'adsb.lol LADD',
-      })),
-      viewportFocusPromise,
-      ...hubRequests,
+    // Immediate first wave: adsb.fi MIL + adsb.lol MIL/LADD + first priority hub
+    const [fiMilRaw, lolMilAc, lolLaddAc, firstHubRaw, airLabsFlights] = await Promise.all([
+      fetchJsonSafe(`${ADSB_FI_BASE}/mil`, 7000),
+      lolMilPromise,
+      lolLaddPromise,
+      fetchJsonSafe(
+        `${ADSB_FI_BASE}/lat/${GLOBAL_ADSB_HUBS[0].lat}/lon/${GLOBAL_ADSB_HUBS[0].lon}/dist/${GLOBAL_ADSB_HUBS[0].distNm}`,
+        7000
+      ),
+      airLabsPromise,
     ]);
 
-    const airLabsFlights = await airLabsPromise;
-
-    // Wait briefly (up to 1.2s) in case cached/fast OpenSky already resolved
     const quickOpenSky = await Promise.race([
       openSkyPromise,
       new Promise<OpenSkyStateRow[] | null>((resolve) =>
-        window.setTimeout(() => resolve(cachedOpenSkyStates?.states ?? null), 1200)
+        window.setTimeout(() => resolve(cachedOpenSkyStates?.states ?? null), 800)
       ),
     ]);
 
-    const items = buildMergedAircraftMap({
+    const items = mergeIntoLivePool({
       openSkyStates: quickOpenSky ?? [],
-      adsbBatches: fastBatches,
+      adsbBatches: [
+        { items: extractAdsbArray(fiMilRaw), isMilFeed: true, provider: 'adsb.fi MIL' },
+        { items: lolMilAc, isMilFeed: true, provider: 'adsb.lol MIL' },
+        { items: lolLaddAc, isMilFeed: false, provider: 'adsb.lol LADD' },
+        { items: extractAdsbArray(firstHubRaw), isMilFeed: false, provider: 'adsb.fi' },
+      ],
       airLabsFlights,
       now: Date.now(),
     });
 
     const latencyMs = Math.round(performance.now() - started);
 
-    // If OpenSky is still downloading in the background, merge its 10k+ flights once ready
+    // Stagger remaining global adsb.fi hubs sequentially (~1.1s apart -> ZERO 429 rate limits!)
+    if (!hubSweepInFlight) {
+      hubSweepInFlight = true;
+      void (async () => {
+        try {
+          const nearHub = GLOBAL_ADSB_HUBS.some(
+            (h) => Math.hypot(h.lat - focusPoint.lat, h.lon - focusPoint.lon) < 2.6
+          );
+          const sweepTargets = [
+            ...GLOBAL_ADSB_HUBS.slice(1),
+            ...(nearHub
+              ? []
+              : [{ name: 'Viewport', lat: focusPoint.lat, lon: focusPoint.lon, distNm: 250 }]),
+          ];
+
+          for (let idx = 0; idx < sweepTargets.length; idx++) {
+            await delay(1100);
+            const hub = sweepTargets[idx];
+            const raw = await fetchJsonSafe(
+              `${ADSB_FI_BASE}/lat/${hub.lat}/lon/${hub.lon}/dist/${hub.distNm}`,
+              7000
+            );
+            const batch = extractAdsbArray(raw);
+            if (batch.length > 0) {
+              const merged = mergeIntoLivePool({
+                openSkyStates: [],
+                adsbBatches: [{ items: batch, isMilFeed: false, provider: 'adsb.fi' }],
+                airLabsFlights: [],
+                now: Date.now(),
+              });
+              const updated = buildResultSummary(merged, Math.round(performance.now() - started));
+              cachedLiveResult = { timestamp: Date.now(), data: updated };
+              // Emit updates every 2 hubs (or on final hub) to keep map fluid without excessive churn
+              if (idx % 2 === 1 || idx === sweepTargets.length - 1) {
+                asyncMergeListener?.(updated);
+              }
+            }
+          }
+        } finally {
+          hubSweepInFlight = false;
+        }
+      })();
+    }
+
     if (!quickOpenSky) {
       void openSkyPromise.then((fullStates) => {
         if (!fullStates || fullStates.length === 0) return;
-        const merged = buildMergedAircraftMap({
+        const merged = mergeIntoLivePool({
           openSkyStates: fullStates,
-          adsbBatches: fastBatches,
-          airLabsFlights,
+          adsbBatches: [],
+          airLabsFlights: [],
           now: Date.now(),
         });
         if (merged.length > 0) {
-          const milCount = merged.filter((a) => a.metadata.aircraftRole === 'MIL').length;
-          const droneCount = merged.filter((a) => a.metadata.aircraftRole === 'DRONE').length;
-          const nextRes: FeedFetchResult<TrackedEntity> = {
-            items: merged,
-            source: 'LIVE',
-            latencyMs: Math.round(performance.now() - started),
-            message: `OpenSky + adsb.fi + adsb.lol (${merged.length.toLocaleString()} live · ${milCount} MIL · ${droneCount} UAV)`,
-          };
+          const nextRes = buildResultSummary(merged, Math.round(performance.now() - started));
           cachedLiveResult = { timestamp: Date.now(), data: nextRes };
           asyncMergeListener?.(nextRes);
         }
@@ -751,23 +814,7 @@ export const aviationFeedAdapter: FeedAdapter<TrackedEntity> = {
     }
 
     if (items.length > 0) {
-      const milCount = items.filter((a) => a.metadata.aircraftRole === 'MIL').length;
-      const droneCount = items.filter((a) => a.metadata.aircraftRole === 'DRONE').length;
-      const sourcesList = [
-        quickOpenSky?.length ? 'OpenSky' : null,
-        'adsb.fi',
-        'adsb.lol',
-        airLabsFlights.length ? 'AirLabs' : null,
-      ]
-        .filter(Boolean)
-        .join(' + ');
-
-      const result: FeedFetchResult<TrackedEntity> = {
-        items,
-        source: 'LIVE',
-        latencyMs,
-        message: `${sourcesList} (${items.length.toLocaleString()} live · ${milCount} MIL · ${droneCount} UAV)`,
-      };
+      const result = buildResultSummary(items, latencyMs);
       cachedLiveResult = { timestamp: Date.now(), data: result };
       return result;
     }

@@ -2,10 +2,38 @@ import { getTrustedApiKeys } from '../apiConfig';
 import type { EntityClassification, TrackedEntity } from '../../types/osint';
 import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './types';
 
-const DIGITRAFFIC_LOC_URL = '/api/digitraffic/locations';
-const DIGITRAFFIC_VESSELS_URL = '/api/digitraffic/vessels';
-const AISSTREAM_WS_URL = 'wss://stream.aisstream.io/v0/stream';
+const DIGITRAFFIC_DIRECT_LOC = 'https://meri.digitraffic.fi/api/ais/v1/locations';
+const DIGITRAFFIC_DIRECT_VESSELS = 'https://meri.digitraffic.fi/api/ais/v1/vessels';
+const DIGITRAFFIC_PROXY_LOC = '/api/digitraffic/locations';
+const DIGITRAFFIC_PROXY_VESSELS = '/api/digitraffic/vessels';
+const getAisStreamProxyUrl = () => {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/api/aisstream`;
+};
 const MAX_AISSTREAM_VESSELS = 4000;
+
+async function fetchDigitrafficJson<T>(
+  directUrl: string,
+  proxyUrl: string,
+  timeoutMs: number
+): Promise<T | null> {
+  const headers = { 'Digitraffic-User': 'BlackwireOSINT/1.0' };
+
+  const attempt = async (url: string): Promise<T | null> => {
+    try {
+      const res = await fetchWithTimeout(url, timeoutMs, { headers });
+      if (!res.ok) return null;
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.includes('json')) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  // Try CORS-open Digitraffic directly first (works even without Vite proxy restart), fallback to Vite proxy
+  return (await attempt(directUrl)) ?? (await attempt(proxyUrl));
+}
 
 interface DigitrafficLocFeature {
   mmsi: number;
@@ -137,7 +165,7 @@ export function syncMaritimeStreamConnection() {
 
   aisSocketKey = apiKey;
   try {
-    const ws = new WebSocket(AISSTREAM_WS_URL);
+    const ws = new WebSocket(getAisStreamProxyUrl());
     aisSocket = ws;
 
     ws.onopen = () => {
@@ -282,18 +310,23 @@ export const maritimeFeedAdapter: FeedAdapter<TrackedEntity> = {
     let digitrafficCount = 0;
 
     try {
-      const headers = { 'Digitraffic-User': 'BlackwireOSINT/1.0' };
-      const [locRes, metaRes] = await Promise.all([
-        fetchWithTimeout(DIGITRAFFIC_LOC_URL, 9500, { headers }),
-        fetchWithTimeout(DIGITRAFFIC_VESSELS_URL, 9500, { headers }).catch(() => null),
+      const [locJson, vesselsList] = await Promise.all([
+        fetchDigitrafficJson<{ features?: DigitrafficLocFeature[] }>(
+          DIGITRAFFIC_DIRECT_LOC,
+          DIGITRAFFIC_PROXY_LOC,
+          9500
+        ),
+        fetchDigitrafficJson<DigitrafficVesselMeta[]>(
+          DIGITRAFFIC_DIRECT_VESSELS,
+          DIGITRAFFIC_PROXY_VESSELS,
+          9500
+        ),
       ]);
 
-      if (locRes.ok) {
-        const locJson = (await locRes.json()) as { features?: DigitrafficLocFeature[] };
+      if (locJson) {
         const metaMap = new Map<number, DigitrafficVesselMeta>();
 
-        if (metaRes && metaRes.ok) {
-          const vesselsList = (await metaRes.json()) as DigitrafficVesselMeta[];
+        if (Array.isArray(vesselsList)) {
           for (const vm of vesselsList) {
             metaMap.set(vm.mmsi, vm);
           }

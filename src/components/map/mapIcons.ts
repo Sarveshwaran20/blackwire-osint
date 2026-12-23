@@ -248,6 +248,13 @@ export function registerTacticalMapIcons(map: maplibregl.Map) {
   registerCanvasImage(map, 'icon-vessel', drawVesselIcon('#00FF9C'));
   registerCanvasImage(map, 'icon-vessel-mil', drawVesselIcon('#FFB020'));
   registerCanvasImage(map, 'icon-satellite', drawSatelliteIcon('#C084FC'));
+  registerCanvasImage(map, 'icon-sat-US', drawSatelliteIcon('#38BDF8'));
+  registerCanvasImage(map, 'icon-sat-CN', drawSatelliteIcon('#FF4D6D'));
+  registerCanvasImage(map, 'icon-sat-EU', drawSatelliteIcon('#00D084'));
+  registerCanvasImage(map, 'icon-sat-RU', drawSatelliteIcon('#FFB020'));
+  registerCanvasImage(map, 'icon-sat-IN', drawSatelliteIcon('#FB923C'));
+  registerCanvasImage(map, 'icon-sat-JP', drawSatelliteIcon('#F472B6'));
+  registerCanvasImage(map, 'icon-sat-OTHER', drawSatelliteIcon('#C084FC'));
   registerCanvasImage(map, 'icon-cyber-crit', drawDiamondIcon('#FF3B5C'));
   registerCanvasImage(map, 'icon-cyber-elev', drawDiamondIcon('#FFB020'));
   registerCanvasImage(map, 'icon-cyber-info', drawDiamondIcon('#00E5FF'));

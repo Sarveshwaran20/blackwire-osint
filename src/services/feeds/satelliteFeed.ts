@@ -3,6 +3,8 @@ import type { EntityClassification, TrackedEntity } from '../../types/osint';
 import { normalizeLon } from '../../utils/geo';
 import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './types';
 
+export type SatelliteOriginCode = 'US' | 'CN' | 'EU' | 'RU' | 'IN' | 'JP' | 'OTHER';
+
 interface TleRecord {
   name: string;
   line1: string;
@@ -11,22 +13,17 @@ interface TleRecord {
   classification: EntityClassification;
   footprintKm: number;
   provider: string;
+  originCode: SatelliteOriginCode;
+  originCountry: string;
+  manufacturer: string;
+  operator: string;
 }
 
-const CELESTRAK_GROUPS: ReadonlyArray<{ group: string; limit: number }> = [
-  { group: 'stations', limit: 20 },
-  { group: 'weather', limit: 26 },
-  { group: 'gps-ops', limit: 24 },
-  { group: 'galileo', limit: 20 },
-  { group: 'glo-ops', limit: 18 },
-  { group: 'beidou', limit: 22 },
-  { group: 'resource', limit: 28 },
-  { group: 'science', limit: 20 },
-  { group: 'iridium-NEXT', limit: 24 },
-];
+const DIRECT_TLE_API_BASE = 'https://tle.ivanstanojevic.me/api/tle';
+const PROXY_TLE_API_BASE = '/api/tle-api';
+const WHERETHEISS_TLE_URL = 'https://api.wheretheiss.at/v1/satellites/25544/tles?format=text';
 
 let activeTles: TleRecord[] = [];
-let activeProviderLabel = 'CelesTrak NORAD GP';
 let lastFetchAttempt = 0;
 
 const satrecCache = new Map<string, satellite.SatRec>();
@@ -45,25 +42,236 @@ function classifySatellite(name: string): {
   footprintKm: number;
 } {
   const upper = name.toUpperCase();
-  if (/ISS|ZARYA|TIANHE|TIANGONG|CSS|PROGRESS|SOYUZ|DRAGON|CYGNUS/.test(upper)) {
+  if (
+    /ISS|ZARYA|TIANHE|TIANGONG|CSS|PROGRESS|SOYUZ|DRAGON|CYGNUS|NAUKA|POISK|MENGTIAN|WENTIAN/.test(
+      upper
+    )
+  ) {
     return { category: 'Crewed / Station (LEO)', classification: 'SCI', footprintKm: 2250 };
   }
-  if (/GPS|NAVSTAR|GLONASS|GALILEO|BEIDOU|GSAT/.test(upper)) {
+  if (/GPS|NAVSTAR|GLONASS|GALILEO|BEIDOU|GSAT0|IRNSS|QZS|COSMOS/.test(upper)) {
     return { category: 'MEO PNT / Navigation', classification: 'MIL', footprintKm: 5200 };
   }
-  if (/NOAA|GOES|METEOSAT|METOP|HIMAWARI|FENGYUN|METEOR|JASON|SUOMI/.test(upper)) {
+  if (/NOAA|GOES|METEOSAT|METOP|HIMAWARI|FENGYUN|METEOR|JASON|SUOMI|INSAT/.test(upper)) {
     return { category: 'Meteorological EO', classification: 'SCI', footprintKm: 2950 };
   }
-  if (/STARLINK|ONEWEB|IRIDIUM|ORBCOMM|GLOBALSTAR|INMARSAT|INTELSAT/.test(upper)) {
+  if (
+    /STARLINK|ONEWEB|IRIDIUM|ORBCOMM|GLOBALSTAR|INMARSAT|INTELSAT|GSAT-|SPAINSAT|AETHER/.test(
+      upper
+    )
+  ) {
     return { category: 'Comms Constellation', classification: 'INFRA', footprintKm: 2050 };
   }
-  if (/SENTINEL|LANDSAT|TERRA|AQUA|HUBBLE|HST|SPOT|RADARSAT|ALOS|CARTOSAT|RESOURCESAT/.test(upper)) {
+  if (
+    /SENTINEL|LANDSAT|TERRA|AQUA|HUBBLE|HST|SPOT|RADARSAT|ALOS|CARTOSAT|RESOURCESAT|IRS-|ENVISAT|CXO|FGRST|SDGSAT/.test(
+      upper
+    )
+  ) {
     return { category: 'Earth / Space Obs', classification: 'SCI', footprintKm: 2700 };
   }
   return { category: 'NORAD Orbital Platform', classification: 'GOV', footprintKm: 2400 };
 }
 
+function resolveSatelliteOriginAndMaker(name: string): {
+  originCode: SatelliteOriginCode;
+  originCountry: string;
+  manufacturer: string;
+  operator: string;
+} {
+  const upper = name.toUpperCase();
+
+  if (/^STARLINK/.test(upper)) {
+    return { originCode: 'US', originCountry: 'United States', manufacturer: 'SpaceX', operator: 'SpaceX' };
+  }
+  if (/^ONEWEB/.test(upper)) {
+    return {
+      originCode: 'EU',
+      originCountry: 'Europe / UK',
+      manufacturer: 'Airbus OneWeb Satellites',
+      operator: 'Eutelsat OneWeb',
+    };
+  }
+  if (/^IRIDIUM/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Thales Alenia / Northrop',
+      operator: 'Iridium',
+    };
+  }
+  if (/^(GPS|NAVSTAR)/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Lockheed Martin / Boeing',
+      operator: 'US Space Force',
+    };
+  }
+  if (/^GOES/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Lockheed Martin / Boeing',
+      operator: 'NOAA / NASA',
+    };
+  }
+  if (/^(NOAA|SUOMI|JPSS)/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Northrop Grumman / Ball',
+      operator: 'NOAA',
+    };
+  }
+  if (/^LANDSAT/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Northrop Grumman / Ball',
+      operator: 'USGS / NASA',
+    };
+  }
+  if (/^(HST|TERRA|AQUA|CXO|FGRST|TDRS|USA-|SBIRS)/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Lockheed Martin / Northrop',
+      operator: 'NASA / US Gov',
+    };
+  }
+  if (/^(AETHER|RADFXSAT|EYESAT)/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'US SmallSat Builders',
+      operator: 'US / Commercial',
+    };
+  }
+  if (/^(SENTINEL|METOP|ENVISAT|METEOSAT|GALILEO|GSAT0|CRYOSAT|SWARM)/.test(upper)) {
+    const maker = /^(GALILEO|GSAT0)/.test(upper)
+      ? 'OHB System / SSTL'
+      : 'Airbus Defence & Space';
+    return {
+      originCode: 'EU',
+      originCountry: 'Europe / ESA',
+      manufacturer: maker,
+      operator: 'ESA / EUMETSAT',
+    };
+  }
+  if (/^SPAINSAT/.test(upper)) {
+    return {
+      originCode: 'EU',
+      originCountry: 'Europe / Spain',
+      manufacturer: 'Airbus / Space Systems Loral',
+      operator: 'Hisdesat',
+    };
+  }
+  if (
+    /^(CSS|TIANGONG|TIANHE|WENTIAN|MENGTIAN|SHENZHOU|BEIDOU|FENGYUN|QSS|LILACSAT|SDGSAT|YAOGAN|GAOFEN)/.test(
+      upper
+    )
+  ) {
+    return {
+      originCode: 'CN',
+      originCountry: 'China',
+      manufacturer: 'CAST / SAST (CASC)',
+      operator: 'CNSA',
+    };
+  }
+  if (
+    /^(METEOR-M|ISS \(NAUKA\)|POISK|PROGRESS|SOYUZ|GLONASS|COSMOS|RESURS|ELEKTRO)/.test(
+      upper
+    )
+  ) {
+    return {
+      originCode: 'RU',
+      originCountry: 'Russia / CIS',
+      manufacturer: 'Roscosmos / Reshetnev / Khrunichev',
+      operator: 'Roscosmos',
+    };
+  }
+  if (/^(CARTOSAT|IRS-|GSAT-|INSAT|IRNSS|RESOURCESAT|RISAT|OCEANSAT|ADITYA)/.test(upper)) {
+    return {
+      originCode: 'IN',
+      originCountry: 'India',
+      manufacturer: 'ISRO (URSC)',
+      operator: 'ISRO',
+    };
+  }
+  if (/^(HIMAWARI|ALOS|QZS|GCOM|GOSAT)/.test(upper)) {
+    return {
+      originCode: 'JP',
+      originCountry: 'Japan',
+      manufacturer: 'Mitsubishi Electric / NEC',
+      operator: 'JAXA / JMA',
+    };
+  }
+  if (/^ISS/.test(upper)) {
+    return {
+      originCode: 'OTHER',
+      originCountry: 'International (ISS)',
+      manufacturer: 'Multinational Consortium',
+      operator: 'NASA / Roscosmos / ESA / JAXA / CSA',
+    };
+  }
+  if (/^SAUDISAT/.test(upper)) {
+    return {
+      originCode: 'OTHER',
+      originCountry: 'Saudi Arabia',
+      manufacturer: 'KACST',
+      operator: 'KACST',
+    };
+  }
+  if (/^DIWATA/.test(upper)) {
+    return {
+      originCode: 'OTHER',
+      originCountry: 'Philippines',
+      manufacturer: 'Tohoku / Hokkaido Univ',
+      operator: 'PhilSA / DOST',
+    };
+  }
+  if (/^ASRTU/.test(upper)) {
+    return {
+      originCode: 'CN',
+      originCountry: 'China / Russia',
+      manufacturer: 'HIT / Amur State Univ',
+      operator: 'ASRTU',
+    };
+  }
+
+  return {
+    originCode: 'OTHER',
+    originCountry: 'Multinational / NORAD',
+    manufacturer: 'Verified NORAD Registry',
+    operator: 'Public TLE Catalog',
+  };
+}
+
+function enrichRecord(
+  name: string,
+  line1: string,
+  line2: string,
+  provider: string
+): TleRecord {
+  const meta = classifySatellite(name);
+  const origin = resolveSatelliteOriginAndMaker(name);
+  return {
+    name,
+    line1,
+    line2,
+    category: meta.category,
+    classification: meta.classification,
+    footprintKm: meta.footprintKm,
+    provider,
+    originCode: origin.originCode,
+    originCountry: origin.originCountry,
+    manufacturer: origin.manufacturer,
+    operator: origin.operator,
+  };
+}
+
 function parseTleText(text: string, provider: string): TleRecord[] {
+  if (!text || text.trimStart().startsWith('<')) return [];
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -74,16 +282,7 @@ function parseTleText(text: string, provider: string): TleRecord[] {
     const line1 = lines[i + 1];
     const line2 = lines[i + 2];
     if (line1.startsWith('1 ') && line2.startsWith('2 ')) {
-      const meta = classifySatellite(name);
-      parsed.push({
-        name,
-        line1,
-        line2,
-        category: meta.category,
-        classification: meta.classification,
-        footprintKm: meta.footprintKm,
-        provider,
-      });
+      parsed.push(enrichRecord(name, line1, line2, provider));
     }
   }
   return parsed;
@@ -96,6 +295,29 @@ interface TleApiResponse {
     line1?: string;
     line2?: string;
   }>;
+}
+
+async function fetchTleApiQuery(queryString: string): Promise<TleRecord[]> {
+  const tryUrl = async (url: string): Promise<TleRecord[] | null> => {
+    try {
+      const res = await fetchWithTimeout(url, 8500);
+      if (!res.ok) return null;
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.includes('json')) return null;
+      const json = (await res.json()) as TleApiResponse;
+      if (!Array.isArray(json.member) || json.member.length === 0) return null;
+      const out: TleRecord[] = [];
+      for (const m of json.member) {
+        if (!m.name || !m.line1 || !m.line2) continue;
+        out.push(enrichRecord(m.name.trim(), m.line1.trim(), m.line2.trim(), 'NORAD TLE API'));
+      }
+      return out.length > 0 ? out : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return (await tryUrl(`${DIRECT_TLE_API_BASE}${queryString}`)) ?? (await tryUrl(`${PROXY_TLE_API_BASE}${queryString}`)) ?? [];
 }
 
 function computeHeadingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -185,7 +407,7 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
         id: `sat-${noradId}`,
         layer: 'satellites',
         callsign: tle.name,
-        subtitle: `${tle.category} · NORAD ${noradId}`,
+        subtitle: `${tle.originCode} · ${tle.manufacturer} · NORAD ${noradId}`,
         classification: tle.classification,
         severity: 'INFO',
         status: 'ACTIVE',
@@ -206,6 +428,10 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
         source: 'LIVE',
         metadata: {
           noradId,
+          originCode: tle.originCode,
+          originCountry: tle.originCountry,
+          manufacturer: tle.manufacturer,
+          operator: tle.operator,
           category: tle.category,
           altitudeKm: Number(altKm.toFixed(2)),
           velocityKms: Number(speedKms.toFixed(3)),
@@ -226,7 +452,6 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
 export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
   key: 'satellites',
 
-  // Strict live-source policy: never serve stale offline TLEs as current orbital tracks
   generateFallbackData(): TrackedEntity[] {
     return propagateSatellitesAt(new Date());
   },
@@ -238,7 +463,7 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
         items: propagateSatellitesAt(new Date()),
         source: 'LIVE',
         latencyMs: 3,
-        message: `${activeProviderLabel} SGP4 (${activeTles.length} live spacecraft)`,
+        message: `NORAD TLE API + SGP4 (${activeTles.length} live spacecraft)`,
       };
     }
 
@@ -260,67 +485,53 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
     };
 
     try {
-      const celestrakFetches = CELESTRAK_GROUPS.map((g) =>
-        fetchWithTimeout(
-          `/api/celestrak/NORAD/elements/gp.php?GROUP=${g.group}&FORMAT=tle`,
-          10000
-        )
-          .then(async (res) => {
-            if (!res.ok) return [] as TleRecord[];
-            const txt = await res.text();
-            return parseTleText(txt, 'CelesTrak NORAD GP');
-          })
-          .catch(() => [] as TleRecord[])
-      );
-
-      const tleApiFetch = fetchWithTimeout(
-        '/api/tle-api/?page-size=40&sort=popularity&sort-dir=desc',
-        7500
-      )
-        .then(async (res) => {
-          if (!res.ok) return [] as TleRecord[];
-          const json = (await res.json()) as TleApiResponse;
-          const out: TleRecord[] = [];
-          for (const m of json.member ?? []) {
-            if (!m.name || !m.line1 || !m.line2) continue;
-            const meta = classifySatellite(m.name);
-            out.push({
-              name: m.name.trim(),
-              line1: m.line1.trim(),
-              line2: m.line2.trim(),
-              category: meta.category,
-              classification: meta.classification,
-              footprintKm: meta.footprintKm,
-              provider: 'NORAD TLE API',
-            });
-          }
-          return out;
-        })
-        .catch(() => [] as TleRecord[]);
-
-      const [groupResults, tleApiRecords] = await Promise.all([
-        Promise.all(celestrakFetches),
-        tleApiFetch,
+      // Direct CORS-open NORAD queries (zero CelesTrak ETIMEDOUT hangs)
+      const [
+        page1,
+        page2,
+        page3,
+        galileo,
+        glonass,
+        beidou,
+        starlink,
+        iridium,
+        cartosat,
+        gsat,
+        himawari,
+        issRaw,
+      ] = await Promise.all([
+        fetchTleApiQuery('/?page=1&page-size=25&sort=popularity&sort-dir=desc'),
+        fetchTleApiQuery('/?page=2&page-size=25&sort=popularity&sort-dir=desc'),
+        fetchTleApiQuery('/?page=3&page-size=25&sort=popularity&sort-dir=desc'),
+        fetchTleApiQuery('/?search=GALILEO&page-size=8'),
+        fetchTleApiQuery('/?search=GLONASS&page-size=8'),
+        fetchTleApiQuery('/?search=BEIDOU&page-size=8'),
+        fetchTleApiQuery('/?search=STARLINK&page-size=8'),
+        fetchTleApiQuery('/?search=IRIDIUM&page-size=8'),
+        fetchTleApiQuery('/?search=CARTOSAT&page-size=6'),
+        fetchTleApiQuery('/?search=GSAT&page-size=6'),
+        fetchTleApiQuery('/?search=HIMAWARI&page-size=4'),
+        fetchWithTimeout(WHERETHEISS_TLE_URL, 6000)
+          .then(async (res) => (res.ok ? parseTleText(await res.text(), 'WhereTheISS NORAD') : []))
+          .catch(() => [] as TleRecord[]),
       ]);
 
-      let usedCelestrak = false;
-      for (let i = 0; i < CELESTRAK_GROUPS.length; i++) {
-        const recs = groupResults[i];
-        if (recs.length > 0) {
-          usedCelestrak = true;
-          pushUnique(recs, CELESTRAK_GROUPS[i].limit);
-        }
+      for (const batch of [
+        issRaw,
+        cartosat,
+        gsat,
+        himawari,
+        galileo,
+        glonass,
+        beidou,
+        starlink,
+        iridium,
+        page1,
+        page2,
+        page3,
+      ]) {
+        if (batch.length > 0) pushUnique(batch, 25);
       }
-
-      if (tleApiRecords.length > 0) {
-        pushUnique(tleApiRecords, usedCelestrak ? 25 : 40);
-      }
-
-      activeProviderLabel = usedCelestrak
-        ? tleApiRecords.length > 0
-          ? 'CelesTrak + TLE API'
-          : 'CelesTrak NORAD GP'
-        : 'NORAD TLE API';
     } catch {
       // Handled below
     }
@@ -333,7 +544,7 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
         items: propagateSatellitesAt(new Date()),
         source: 'LIVE',
         latencyMs,
-        message: `${activeProviderLabel} + SGP4 (${collected.length} live NORAD objects)`,
+        message: `NORAD TLE API + SGP4 (${collected.length} live NORAD objects)`,
       };
     }
 
@@ -346,11 +557,12 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
       };
     }
 
+    lastFetchAttempt = 0;
     return {
       items: [],
       source: 'ERROR',
       latencyMs,
-      message: 'Live orbital TLE endpoints unreachable (CelesTrak / TLE API)',
+      message: 'Live orbital TLE endpoints unreachable (NORAD TLE API)',
     };
   },
 };

@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   Ruler,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { useOsintStore } from '../../store/useOsintStore';
@@ -41,6 +42,10 @@ export const MapCameraControls = memo(function MapCameraControls() {
   const rightDrawerOpen = useOsintStore((s) => s.rightDrawerOpen);
   const rangeRings = useOsintStore((s) => s.rangeRings);
   const clearRangeRings = useOsintStore((s) => s.clearRangeRings);
+  const watchZones = useOsintStore((s) => s.watchZones);
+  const watchZoneDrawRadiusKm = useOsintStore((s) => s.watchZoneDrawRadiusKm);
+  const setWatchZoneDrawRadiusKm = useOsintStore((s) => s.setWatchZoneDrawRadiusKm);
+  const clearWatchZones = useOsintStore((s) => s.clearWatchZones);
   const measureMode = useOsintStore((s) => s.measureMode);
   const toggleMeasureMode = useOsintStore((s) => s.toggleMeasureMode);
   const measurePoints = useOsintStore((s) => s.measurePoints);
@@ -177,6 +182,25 @@ export const MapCameraControls = memo(function MapCameraControls() {
 
             <button
               type="button"
+              onClick={() =>
+                setWatchZoneDrawRadiusKm(watchZoneDrawRadiusKm !== null ? null : 300)
+              }
+              title={
+                watchZoneDrawRadiusKm !== null
+                  ? 'Click map to drop 300km Watch Zone (Esc to cancel)'
+                  : 'Drop Geofence Watch Zone on Map'
+              }
+              className={`flex items-center justify-center w-7 h-7 transition-colors ${
+                watchZoneDrawRadiusKm !== null
+                  ? 'text-[#FFB020] bg-[#FFB020]/15'
+                  : 'text-[#64768A] hover:text-[#D8E2EC]'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
               onClick={toggleVignette}
               title="Toggle Edge Vignette"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
@@ -266,6 +290,17 @@ export const MapCameraControls = memo(function MapCameraControls() {
             >
               <Layers className="w-2.5 h-2.5 text-[#00D084]" />
               <span>{rangeRings.length}</span>
+            </button>
+          )}
+          {watchZones.length > 0 && (
+            <button
+              type="button"
+              onClick={clearWatchZones}
+              title="Clear Watch Zones"
+              className="hud-panel rounded-[2px] px-1.5 py-1 flex items-center justify-center gap-1 text-[9px] font-mono-tac text-[#FFB020] hover:border-[#FFB020]/60"
+            >
+              <ShieldAlert className="w-2.5 h-2.5" />
+              <span>{watchZones.length}</span>
             </button>
           )}
         </div>

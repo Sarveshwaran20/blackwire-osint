@@ -64,6 +64,10 @@ export function App() {
           state.setMatrixOpen(false);
           return;
         }
+        if (state.watchZoneDrawRadiusKm !== null) {
+          state.setWatchZoneDrawRadiusKm(null);
+          return;
+        }
         if (state.measureMode) {
           state.clearMeasure();
           return;

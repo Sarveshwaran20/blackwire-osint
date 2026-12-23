@@ -562,7 +562,23 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
       source: 'entities-source',
       filter: ['==', ['get', 'layer'], 'satellites'],
       layout: {
-        'icon-image': 'icon-satellite',
+        'icon-image': [
+          'match',
+          ['get', 'originCode'],
+          'US',
+          'icon-sat-US',
+          'CN',
+          'icon-sat-CN',
+          'EU',
+          'icon-sat-EU',
+          'RU',
+          'icon-sat-RU',
+          'IN',
+          'icon-sat-IN',
+          'JP',
+          'icon-sat-JP',
+          'icon-sat-OTHER',
+        ],
         'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.52, 4, 0.72, 7, 0.9],
         'icon-allow-overlap': false,
         'icon-padding': 2,
@@ -719,6 +735,8 @@ export function MapViewport() {
   const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
   const followEntityId = useOsintStore((s) => s.followEntityId);
   const rangeRings = useOsintStore((s) => s.rangeRings);
+  const watchZones = useOsintStore((s) => s.watchZones);
+  const watchZoneDrawRadiusKm = useOsintStore((s) => s.watchZoneDrawRadiusKm);
   const measurePoints = useOsintStore((s) => s.measurePoints);
   const measureMode = useOsintStore((s) => s.measureMode);
   const flyTarget = useOsintStore((s) => s.flyTarget);
@@ -745,6 +763,10 @@ export function MapViewport() {
           if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
           if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
         }
+        if (lid === 'satellites' && filters.satelliteOriginFilter !== 'ALL') {
+          const origin = (e.metadata.originCode as string | undefined) ?? 'OTHER';
+          if (origin !== filters.satelliteOriginFilter) continue;
+        }
         out.push(e);
       }
     }
@@ -753,6 +775,7 @@ export function MapViewport() {
     activeEntitiesByLayer,
     filters.aviationFilter,
     filters.minAviationAltFt,
+    filters.satelliteOriginFilter,
     filters.statuses,
     layers,
   ]);
@@ -860,7 +883,8 @@ export function MapViewport() {
         });
 
         if (!styleReadyRef.current || map.isMoving()) return;
-        if (useOsintStore.getState().measureMode) {
+        const stNow = useOsintStore.getState();
+        if (stNow.measureMode || stNow.watchZoneDrawRadiusKm !== null) {
           map.getCanvas().style.cursor = 'crosshair';
           return;
         }
@@ -895,8 +919,19 @@ export function MapViewport() {
 
     map.on('click', (e) => {
       if (!styleReadyRef.current) return;
-      if (useOsintStore.getState().measureMode) {
-        useOsintStore.getState().addMeasurePoint({
+      const st = useOsintStore.getState();
+      if (st.watchZoneDrawRadiusKm !== null) {
+        st.addWatchZone({
+          label: `ZONE-${st.watchZones.length + 1}`,
+          lat: Number(e.lngLat.lat.toFixed(4)),
+          lon: Number(e.lngLat.lng.toFixed(4)),
+          radiusKm: st.watchZoneDrawRadiusKm,
+        });
+        st.setActiveDrawerTab('feed');
+        return;
+      }
+      if (st.measureMode) {
+        st.addMeasurePoint({
           lat: e.lngLat.lat,
           lon: e.lngLat.lng,
         });
@@ -1219,8 +1254,9 @@ export function MapViewport() {
     const src = map.getSource('measure-source') as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData({ type: 'FeatureCollection', features });
 
-    map.getCanvas().style.cursor = measureMode ? 'crosshair' : 'grab';
-  }, [measureMode, measurePoints, styleReadyTick]);
+    map.getCanvas().style.cursor =
+      measureMode || watchZoneDrawRadiusKm !== null ? 'crosshair' : 'grab';
+  }, [measureMode, measurePoints, watchZoneDrawRadiusKm, styleReadyTick]);
 
   // Sync clustered cameras-source ONLY when cameras list/filter changes (keeps 7,700+ cameras at 60fps!)
   useEffect(() => {
@@ -1381,9 +1417,20 @@ export function MapViewport() {
       });
     }
 
+    for (const zone of watchZones) {
+      ringFeatures.push({
+        type: 'Feature',
+        properties: { color: '#FFB020', fillOpacity: 0.08 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [generateCircleRing(zone.lon, zone.lat, zone.radiusKm, 72)],
+        },
+      });
+    }
+
     const ringSrc = map.getSource('range-rings-source') as maplibregl.GeoJSONSource | undefined;
     if (ringSrc) ringSrc.setData({ type: 'FeatureCollection', features: ringFeatures });
-  }, [rangeRings, selectedSatForRing, styleReadyTick]);
+  }, [rangeRings, watchZones, selectedSatForRing, styleReadyTick]);
 
   // Sync dynamic WebGL GeoJSON entity sources cleanly
   useEffect(() => {
@@ -1454,6 +1501,7 @@ export function MapViewport() {
       }
 
       const role = e.metadata.aircraftRole as string | undefined;
+      const originCode = (e.metadata.originCode as string | undefined) ?? 'OTHER';
       entityFeatures.push({
         type: 'Feature',
         properties: {
@@ -1462,6 +1510,7 @@ export function MapViewport() {
           callsign: e.callsign,
           classification: e.classification,
           aircraftRole: role ?? 'CIVIL',
+          originCode,
           severity: e.severity,
           heading: e.heading,
         },
@@ -1528,19 +1577,35 @@ export function MapViewport() {
       if (e.layer === 'satellites' && e.orbitPath && e.orbitPath.length > 1) {
         const showThisOrbit =
           isSelected ||
+          filters.satelliteOriginFilter !== 'ALL' ||
           (showTrails &&
             shownSatOrbits < 5 &&
             /^(ISS|CSS|TIANHE|HST|NOAA-20|SENTINEL-2)/i.test(e.callsign));
         if (showThisOrbit) {
           if (!isSelected) shownSatOrbits += 1;
+          const originCode = (e.metadata.originCode as string | undefined) ?? 'OTHER';
+          const satOrbitColor =
+            originCode === 'US'
+              ? '#38BDF8'
+              : originCode === 'CN'
+                ? '#FF4D6D'
+                : originCode === 'EU'
+                  ? '#00D084'
+                  : originCode === 'RU'
+                    ? '#FFB020'
+                    : originCode === 'IN'
+                      ? '#FB923C'
+                      : originCode === 'JP'
+                        ? '#F472B6'
+                        : '#A855F7';
           const segs = getCachedOrbitSegments(e.orbitPath);
           for (const seg of segs) {
             trailFeatures.push({
               type: 'Feature',
               properties: {
-                color: '#A855F7',
+                color: satOrbitColor,
                 width: isSelected ? 2.1 : 0.9,
-                opacity: isSelected ? 0.85 : 0.22,
+                opacity: isSelected ? 0.85 : filters.satelliteOriginFilter !== 'ALL' ? 0.28 : 0.22,
               },
               geometry: { type: 'LineString', coordinates: seg },
             });

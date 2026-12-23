@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Radar, Satellite } from 'lucide-react';
+import { ChevronDown, ChevronRight, Navigation, Radar, Satellite, ShieldAlert } from 'lucide-react';
 import { useOsintStore } from '../../store/useOsintStore';
 import type { LayerId, TrackedEntity } from '../../types/osint';
-import { haversineDistanceKm } from '../../utils/geo';
+import { destinationPoint, haversineDistanceKm } from '../../utils/geo';
 import { compassOctant, computeBearingDeg } from '../../utils/sitrepExport';
 
 interface Props {
@@ -21,6 +21,33 @@ export function ProximityRadarPanel({ target }: Props) {
   const selectEntity = useOsintStore((s) => s.selectEntity);
   const flyTo = useOsintStore((s) => s.flyTo);
   const addRangeRing = useOsintStore((s) => s.addRangeRing);
+  const watchZones = useOsintStore((s) => s.watchZones);
+  const addWatchZone = useOsintStore((s) => s.addWatchZone);
+
+  const trajectoryPreview = useMemo(() => {
+    if (!open || (target.layer !== 'aviation' && target.layer !== 'maritime')) return null;
+    if (!Number.isFinite(target.speed) || target.speed < 5) return null;
+    const kmPerHour = target.speed * 1.852;
+    const dist15mKm = (kmPerHour * 15) / 60;
+    const [projLon, projLat] = destinationPoint(
+      target.lat,
+      target.lon,
+      target.heading,
+      dist15mKm
+    );
+
+    let closestZone: { label: string; distKm: number; brg: number; etaMin: number } | null = null;
+    for (const z of watchZones) {
+      const distKm = haversineDistanceKm(target.lat, target.lon, z.lat, z.lon);
+      if (!closestZone || distKm < closestZone.distKm) {
+        const brg = computeBearingDeg(target.lat, target.lon, z.lat, z.lon);
+        const etaMin = kmPerHour > 1 ? Math.round((distKm / kmPerHour) * 60) : 0;
+        closestZone = { label: z.label, distKm, brg, etaMin };
+      }
+    }
+
+    return { dist15mKm, projLat, projLon, closestZone };
+  }, [open, target.heading, target.lat, target.layer, target.lon, target.speed, watchZones]);
 
   const { nearby, overheadSats, layerSummary } = useMemo(() => {
     if (!open || !entitiesByLayer) {
@@ -105,21 +132,69 @@ export function ProximityRadarPanel({ target }: Props) {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                addRangeRing({
-                  lat: target.lat,
-                  lon: target.lon,
-                  radiusKm,
-                  label: `${target.callsign} (${radiusKm}km)`,
-                })
-              }
-              className="px-1.5 py-0.5 rounded-[2px] border border-[#2C3E52] bg-[#090D12] hover:border-[#00D084] text-[8px] text-[#00D084]"
-            >
-              PLOT RING
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  addRangeRing({
+                    lat: target.lat,
+                    lon: target.lon,
+                    radiusKm,
+                    label: `${target.callsign} (${radiusKm}km)`,
+                  })
+                }
+                className="px-1.5 py-0.5 rounded-[2px] border border-[#2C3E52] bg-[#090D12] hover:border-[#00D084] text-[8px] text-[#00D084]"
+              >
+                PLOT RING
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  addWatchZone({
+                    label: target.callsign.slice(0, 12),
+                    lat: Number(target.lat.toFixed(4)),
+                    lon: Number(target.lon.toFixed(4)),
+                    radiusKm,
+                  })
+                }
+                className="px-1.5 py-0.5 rounded-[2px] border border-[#2C3E52] bg-[#090D12] hover:border-[#FFB020] text-[8px] text-[#FFB020] flex items-center gap-0.5"
+                title="Monitor traffic inside this perimeter"
+              >
+                <ShieldAlert className="w-2.5 h-2.5" />
+                <span>WATCH</span>
+              </button>
+            </div>
           </div>
+
+          {/* 15m Projected Vector & Closest Watch Zone ETA */}
+          {trajectoryPreview && (
+            <div className="p-1.5 rounded-[2px] border border-[#18212C] bg-[#090D12] space-y-1">
+              <div className="flex items-center justify-between text-[8px] text-[#64768A]">
+                <span className="flex items-center gap-1">
+                  <Navigation className="w-2.5 h-2.5 text-[#38BDF8]" />
+                  <span>+15M PROJECTED VECTOR</span>
+                </span>
+                <span className="text-[#38BDF8] tabular-nums">
+                  {Math.round(trajectoryPreview.dist15mKm)} km @ {target.heading}°
+                </span>
+              </div>
+              <div className="text-[8px] text-[#D8E2EC] tabular-nums">
+                {trajectoryPreview.projLat.toFixed(4)}°, {trajectoryPreview.projLon.toFixed(4)}°
+              </div>
+              {trajectoryPreview.closestZone && (
+                <div className="flex items-center justify-between text-[8px] pt-0.5 border-t border-[#18212C]/70">
+                  <span className="text-[#FFB020]">
+                    TO {trajectoryPreview.closestZone.label}
+                  </span>
+                  <span className="text-[#8FA1B5] tabular-nums">
+                    {Math.round(trajectoryPreview.closestZone.distKm)} km ·{' '}
+                    {trajectoryPreview.closestZone.brg}° · ETA{' '}
+                    {trajectoryPreview.closestZone.etaMin}m
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Overhead Satellites with Active Footprint Coverage */}
           <div className="p-1.5 rounded-[2px] border border-[#18212C] bg-[#090D12] space-y-1">

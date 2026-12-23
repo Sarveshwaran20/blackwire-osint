@@ -312,9 +312,39 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
       const isSelected = sat.id === state.selectedId;
       const satAltM = Math.max(420_000, Math.min(820_000, sat.altitude * 0.65));
 
-      const r = isSelected ? 1.0 : 0.75;
-      const g = isSelected ? 1.0 : 0.52;
-      const b = 1.0;
+      const origin = (sat.metadata.originCode as string | undefined) ?? 'OTHER';
+      let r = 0.75;
+      let g = 0.52;
+      let b = 1.0;
+      if (isSelected) {
+        r = 1.0;
+        g = 1.0;
+        b = 1.0;
+      } else if (origin === 'US') {
+        r = 0.22;
+        g = 0.74;
+        b = 0.97;
+      } else if (origin === 'CN') {
+        r = 1.0;
+        g = 0.3;
+        b = 0.43;
+      } else if (origin === 'EU') {
+        r = 0.0;
+        g = 0.82;
+        b = 0.52;
+      } else if (origin === 'RU') {
+        r = 1.0;
+        g = 0.69;
+        b = 0.13;
+      } else if (origin === 'IN') {
+        r = 0.98;
+        g = 0.57;
+        b = 0.24;
+      } else if (origin === 'JP') {
+        r = 0.96;
+        g = 0.45;
+        b = 0.71;
+      }
 
       lineScratch.pushVert(mc.x, mc.y, 0, r * 0.5, g * 0.5, b * 0.8, 0.2);
       lineScratch.pushVert(mc.x, mc.y, satAltM, r, g, b, isSelected ? 0.9 : 0.5);

@@ -32,6 +32,7 @@ import {
 } from '../../utils/coordinates';
 import { haversineDistanceKm } from '../../utils/geo';
 import { ProximityRadarPanel } from './ProximityRadarPanel';
+import { WatchZoneMonitor } from './WatchZoneMonitor';
 
 const OpticalCameraViewer = lazy(() =>
   import('./OpticalCameraViewer').then((m) => ({ default: m.OpticalCameraViewer }))
@@ -314,7 +315,7 @@ export function RightInspectorDrawer() {
             [
               { id: 'inspector', label: 'TARGET' },
               { id: 'feed', label: 'FEED' },
-              { id: 'air', label: 'AIR' },
+              { id: 'air', label: 'DIR' },
               { id: 'cams', label: 'CAMS' },
               { id: 'vehicle', label: 'VEH-ML' },
               { id: 'recon', label: 'RECON' },
@@ -741,6 +742,7 @@ export function RightInspectorDrawer() {
 
         {activeDrawerTab === 'feed' && (
           <div className="space-y-2.5">
+            <WatchZoneMonitor />
             {/* Global ML Threat Sweep Summary */}
             {mlThreatSweep.length > 0 && (
               <div className="border border-[#18212C] rounded-[2px] bg-[#06090D] p-2 space-y-1">

@@ -1,53 +1,63 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-const ADSB_PROXIES = {
-  '/api/opensky': {
-    target: 'https://opensky-network.org/api',
+function quietProxy(
+  target: string,
+  rewritePrefix: RegExp,
+  extra?: Partial<ProxyOptions>
+): ProxyOptions {
+  return {
+    target,
     changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/opensky/, ''),
-  },
-  '/api/opensky-auth': {
-    target: 'https://auth.opensky-network.org',
+    proxyTimeout: 9000,
+    timeout: 9000,
+    rewrite: (p: string) => p.replace(rewritePrefix, ''),
+    configure: (proxy) => {
+      proxy.on('error', (_err, _req, res) => {
+        if (res && 'writeHead' in res && !res.headersSent) {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Upstream proxy timeout/unavailable' }));
+        }
+      });
+    },
+    ...extra,
+  };
+}
+
+const ADSB_PROXIES: Record<string, ProxyOptions> = {
+  '/api/opensky': quietProxy('https://opensky-network.org/api', /^\/api\/opensky/, {
+    proxyTimeout: 12000,
+    timeout: 12000,
+  }),
+  '/api/opensky-auth': quietProxy(
+    'https://auth.opensky-network.org',
+    /^\/api\/opensky-auth/
+  ),
+  '/api/adsb-lol': quietProxy('https://api.adsb.lol/v2', /^\/api\/adsb-lol/),
+  '/api/adsb-fi': quietProxy('https://opendata.adsb.fi/api/v2', /^\/api\/adsb-fi/),
+  '/api/airlabs': quietProxy('https://airlabs.co/api/v9', /^\/api\/airlabs/),
+  '/api/tle-api': quietProxy('https://tle.ivanstanojevic.me/api/tle', /^\/api\/tle-api/),
+  '/api/digitraffic': quietProxy(
+    'https://meri.digitraffic.fi/api/ais/v1',
+    /^\/api\/digitraffic/
+  ),
+  '/api/aisstream': {
+    target: 'wss://stream.aisstream.io',
+    ws: true,
     changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/opensky-auth/, ''),
+    secure: true,
+    rewrite: (p: string) => p.replace(/^\/api\/aisstream/, '/v0/stream'),
+    configure: (proxy) => {
+      proxy.on('proxyReqWs', (proxyReq) => {
+        proxyReq.removeHeader('origin');
+      });
+      proxy.on('error', () => {
+        // Ignore transient WS disconnects silently
+      });
+    },
   },
-  '/api/adsb-lol': {
-    target: 'https://api.adsb.lol/v2',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/adsb-lol/, ''),
-  },
-  '/api/adsb-fi': {
-    target: 'https://opendata.adsb.fi/api/v2',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/adsb-fi/, ''),
-  },
-  '/api/airlabs': {
-    target: 'https://airlabs.co/api/v9',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/airlabs/, ''),
-  },
-  '/api/celestrak': {
-    target: 'https://celestrak.org',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/celestrak/, ''),
-  },
-  '/api/tle-api': {
-    target: 'https://tle.ivanstanojevic.me/api/tle',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/tle-api/, ''),
-  },
-  '/api/digitraffic': {
-    target: 'https://meri.digitraffic.fi/api/ais/v1',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/digitraffic/, ''),
-  },
-  '/api/feodo': {
-    target: 'https://feodotracker.abuse.ch/downloads',
-    changeOrigin: true,
-    rewrite: (p: string) => p.replace(/^\/api\/feodo/, ''),
-  },
+  '/api/feodo': quietProxy('https://feodotracker.abuse.ch/downloads', /^\/api\/feodo/),
 };
 
 export default defineConfig({
