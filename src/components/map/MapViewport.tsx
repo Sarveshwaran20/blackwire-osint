@@ -19,6 +19,8 @@ import {
 
 const INTERACTIVE_LAYERS = [
   'entities-aviation',
+  'entities-aviation-dense',
+  'entities-aviation-priority',
   'entities-maritime',
   'entities-satellites',
   'entities-cyber',
@@ -149,7 +151,7 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
       data: EMPTY_FC,
       cluster: true,
       clusterMaxZoom: 7,
-      clusterRadius: 34,
+      clusterRadius: 48,
     });
   }
   addSourceIfMissing('selected-source');
@@ -374,19 +376,27 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     });
   }
 
-  // Seismic pulse outer ring & core
+  // Seismic pulse outer ring & core (subtle at global zoom, scales cleanly when zoomed in)
   if (!map.getLayer('seismic-pulse')) {
     map.addLayer({
       id: 'seismic-pulse',
       type: 'circle',
       source: 'seismic-source',
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 11, 6.5, 28],
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          1,
+          ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 5, 6.5, 13],
+          5,
+          ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 9, 6.5, 22],
+        ],
         'circle-color': ['get', 'color'],
-        'circle-opacity': 0.16,
+        'circle-opacity': 0.1,
         'circle-stroke-width': 1,
         'circle-stroke-color': ['get', 'color'],
-        'circle-stroke-opacity': 0.6,
+        'circle-stroke-opacity': 0.42,
       },
     });
   }
@@ -397,10 +407,18 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
       type: 'circle',
       source: 'seismic-source',
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 4.5, 6.5, 9.5],
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          1,
+          ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 2.5, 6.5, 5.5],
+          5,
+          ['interpolate', ['linear'], ['get', 'magnitude'], 2.5, 4, 6.5, 8.5],
+        ],
         'circle-color': ['get', 'color'],
-        'circle-opacity': 0.92,
-        'circle-stroke-width': 1.5,
+        'circle-opacity': 0.88,
+        'circle-stroke-width': 1.2,
         'circle-stroke-color': '#05080D',
       },
     });
@@ -452,7 +470,58 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
           'icon-vessel-mil',
           'icon-vessel',
         ],
-        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.45, 4, 0.66, 7, 0.88],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.32, 4, 0.56, 7, 0.84],
+        'icon-rotate': ['get', 'heading'],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': false,
+        'icon-padding': 0,
+      },
+    });
+  }
+
+  // Global decluttered civil aviation (<4.5 zoom) prevents solid cyan blobs
+  if (!map.getLayer('entities-aviation')) {
+    map.addLayer({
+      id: 'entities-aviation',
+      type: 'symbol',
+      source: 'entities-source',
+      maxzoom: 4.5,
+      filter: [
+        'all',
+        ['==', ['get', 'layer'], 'aviation'],
+        ['!=', ['get', 'aircraftRole'], 'MIL'],
+        ['!=', ['get', 'aircraftRole'], 'DRONE'],
+      ],
+      layout: {
+        'icon-image': 'icon-aircraft',
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.32, 4.5, 0.5],
+        'icon-rotate': ['get', 'heading'],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': false,
+        'icon-padding': 1,
+      },
+      paint: {
+        'icon-opacity': 0.82,
+      },
+    });
+  }
+
+  // Full-density civil aviation when zoomed into regional airspace (>=4.5 zoom)
+  if (!map.getLayer('entities-aviation-dense')) {
+    map.addLayer({
+      id: 'entities-aviation-dense',
+      type: 'symbol',
+      source: 'entities-source',
+      minzoom: 4.5,
+      filter: [
+        'all',
+        ['==', ['get', 'layer'], 'aviation'],
+        ['!=', ['get', 'aircraftRole'], 'MIL'],
+        ['!=', ['get', 'aircraftRole'], 'DRONE'],
+      ],
+      layout: {
+        'icon-image': 'icon-aircraft',
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 4.5, 0.5, 8, 0.88],
         'icon-rotate': ['get', 'heading'],
         'icon-rotation-alignment': 'map',
         'icon-allow-overlap': true,
@@ -460,22 +529,25 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     });
   }
 
-  if (!map.getLayer('entities-aviation')) {
+  // Priority MIL & UAV flights always visible on top without collision culling
+  if (!map.getLayer('entities-aviation-priority')) {
     map.addLayer({
-      id: 'entities-aviation',
+      id: 'entities-aviation-priority',
       type: 'symbol',
       source: 'entities-source',
-      filter: ['==', ['get', 'layer'], 'aviation'],
+      filter: [
+        'all',
+        ['==', ['get', 'layer'], 'aviation'],
+        ['any', ['==', ['get', 'aircraftRole'], 'MIL'], ['==', ['get', 'aircraftRole'], 'DRONE']],
+      ],
       layout: {
         'icon-image': [
           'case',
           ['==', ['get', 'aircraftRole'], 'DRONE'],
           'icon-drone',
-          ['in', ['get', 'classification'], ['literal', ['MIL', 'GOV']]],
           'icon-aircraft-mil',
-          'icon-aircraft',
         ],
-        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.44, 4, 0.64, 7, 0.86],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.42, 4, 0.64, 7, 0.88],
         'icon-rotate': ['get', 'heading'],
         'icon-rotation-alignment': 'map',
         'icon-allow-overlap': true,
@@ -491,8 +563,9 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
       filter: ['==', ['get', 'layer'], 'satellites'],
       layout: {
         'icon-image': 'icon-satellite',
-        'icon-size': 0.9,
-        'icon-allow-overlap': true,
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.52, 4, 0.72, 7, 0.9],
+        'icon-allow-overlap': false,
+        'icon-padding': 2,
       },
     });
   }
@@ -540,10 +613,10 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
       source: 'cameras-source',
       filter: ['has', 'point_count'],
       paint: {
-        'circle-color': 'rgba(45, 212, 191, 0.22)',
+        'circle-color': 'rgba(45, 212, 191, 0.16)',
         'circle-stroke-color': '#2DD4BF',
-        'circle-stroke-width': 1.5,
-        'circle-radius': ['step', ['get', 'point_count'], 13, 30, 17, 120, 22, 400, 27],
+        'circle-stroke-width': 1,
+        'circle-radius': ['step', ['get', 'point_count'], 8, 30, 11, 120, 14, 400, 17],
       },
     });
   }
@@ -918,9 +991,14 @@ export function MapViewport() {
     }
 
     // Dim flat 2D aviation & satellite stickers in 3D Blueprint mode while preserving click hit-testing
-    for (const flatId of ['entities-aviation', 'entities-satellites']) {
+    for (const flatId of [
+      'entities-aviation',
+      'entities-aviation-dense',
+      'entities-aviation-priority',
+      'entities-satellites',
+    ]) {
       if (map.getLayer(flatId)) {
-        map.setPaintProperty(flatId, 'icon-opacity', show3D ? 0.02 : 1);
+        map.setPaintProperty(flatId, 'icon-opacity', show3D ? 0.02 : flatId === 'entities-aviation' ? 0.82 : 1);
       }
     }
 
@@ -1358,8 +1436,15 @@ export function MapViewport() {
       }
     }
 
-    for (const e of visibleMovingEntities) {
-      if (e.id === selectedEntityId) {
+    const zoom = map.getZoom();
+    const showCivilAirVec = zoom >= 5.2;
+    const showCivilSeaVec = zoom >= 4.5;
+    let shownSatOrbits = 0;
+
+    for (let i = 0; i < visibleMovingEntities.length; i++) {
+      const e = visibleMovingEntities[i];
+      const isSelected = e.id === selectedEntityId;
+      if (isSelected) {
         selectedEntity = e;
         selectedFeatures.push({
           type: 'Feature',
@@ -1368,6 +1453,7 @@ export function MapViewport() {
         });
       }
 
+      const role = e.metadata.aircraftRole as string | undefined;
       entityFeatures.push({
         type: 'Feature',
         properties: {
@@ -1375,7 +1461,7 @@ export function MapViewport() {
           layer: e.layer,
           callsign: e.callsign,
           classification: e.classification,
-          aircraftRole: (e.metadata.aircraftRole as string | undefined) ?? 'CIVIL',
+          aircraftRole: role ?? 'CIVIL',
           severity: e.severity,
           heading: e.heading,
         },
@@ -1383,15 +1469,12 @@ export function MapViewport() {
       });
 
       // Velocity heading vectors (always shown for MIL/DRONE/selected; underway ships/civil air when zoomed in)
-      const isSelected = e.id === selectedEntityId;
-      const role = e.metadata.aircraftRole as string | undefined;
-      const zoom = map.getZoom();
       const drawVector =
         (e.layer === 'maritime' &&
           e.speed >= 0.5 &&
-          (e.classification === 'MIL' || isSelected || zoom >= 4.5)) ||
+          (e.classification === 'MIL' || isSelected || showCivilSeaVec)) ||
         (e.layer === 'aviation' &&
-          (role === 'MIL' || role === 'DRONE' || isSelected || zoom >= 5.2));
+          (role === 'MIL' || role === 'DRONE' || isSelected || showCivilAirVec));
 
       if (drawVector) {
         const vecKm = e.layer === 'aviation' ? 42 : 16;
@@ -1443,15 +1526,21 @@ export function MapViewport() {
       }
 
       if (e.layer === 'satellites' && e.orbitPath && e.orbitPath.length > 1) {
-        if (showTrails || isSelected) {
+        const showThisOrbit =
+          isSelected ||
+          (showTrails &&
+            shownSatOrbits < 5 &&
+            /^(ISS|CSS|TIANHE|HST|NOAA-20|SENTINEL-2)/i.test(e.callsign));
+        if (showThisOrbit) {
+          if (!isSelected) shownSatOrbits += 1;
           const segs = getCachedOrbitSegments(e.orbitPath);
           for (const seg of segs) {
             trailFeatures.push({
               type: 'Feature',
               properties: {
                 color: '#A855F7',
-                width: isSelected ? 2.1 : 1.0,
-                opacity: isSelected ? 0.85 : 0.28,
+                width: isSelected ? 2.1 : 0.9,
+                opacity: isSelected ? 0.85 : 0.22,
               },
               geometry: { type: 'LineString', coordinates: seg },
             });

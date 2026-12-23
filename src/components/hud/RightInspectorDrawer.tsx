@@ -120,15 +120,28 @@ export function RightInspectorDrawer() {
   const nearestCamera = useMemo(() => {
     if (!selectedEntity || selectedEntity.layer === 'cameras') return null;
     if (cameras.length === 0) return null;
-    let best: { cam: TrackedEntity; distKm: number } | null = null;
-    for (const c of cameras) {
+    const targetLat = selectedEntity.lat;
+    const targetLon = selectedEntity.lon;
+    const cosLat2 = Math.max(0.05, Math.cos((targetLat * Math.PI) / 180) ** 2);
+
+    let bestCam: TrackedEntity | null = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < cameras.length; i++) {
+      const c = cameras[i];
       if (offlineCameraIds[c.id]) continue;
-      const d = haversineDistanceKm(selectedEntity.lat, selectedEntity.lon, c.lat, c.lon);
-      if (!best || d < best.distKm) {
-        best = { cam: c, distKm: d };
+      const dLat = c.lat - targetLat;
+      const dLon = c.lon - targetLon;
+      const approxScore = dLat * dLat + dLon * dLon * cosLat2;
+      if (approxScore < bestScore) {
+        bestScore = approxScore;
+        bestCam = c;
       }
     }
-    return best;
+    if (!bestCam) return null;
+    return {
+      cam: bestCam,
+      distKm: haversineDistanceKm(targetLat, targetLon, bestCam.lat, bestCam.lon),
+    };
   }, [cameras, offlineCameraIds, selectedEntity]);
 
   const filteredEvents = useMemo(() => {
@@ -145,7 +158,7 @@ export function RightInspectorDrawer() {
       ...aviation.slice(0, 40),
       ...maritime.slice(0, 30),
     ];
-    return candidates
+    const scored = candidates
       .map((ent) => {
         const pred = classifyEntityTelemetry(ent);
         const riskScore =
@@ -153,11 +166,22 @@ export function RightInspectorDrawer() {
           (pred.probabilities[1]?.prob ?? 0) * 0.45;
         return { entity: ent, pred, riskScore };
       })
-      .sort((a, b) => b.riskScore - a.riskScore)
-      .slice(0, 4);
+      .sort((a, b) => b.riskScore - a.riskScore);
+
+    const seenKeys = new Set<string>();
+    const uniqueTop: typeof scored = [];
+    for (const item of scored) {
+      const dedupKey = item.entity.callsign.trim().toUpperCase();
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+      uniqueTop.push(item);
+      if (uniqueTop.length >= 4) break;
+    }
+    return uniqueTop;
   }, [activeDrawerTab, aviation, cyber, maritime, seismic]);
 
   const filteredCameras = useMemo(() => {
+    if (activeDrawerTab !== 'cams') return EMPTY_LIST;
     const q = camSearch.trim().toLowerCase();
     return cameras
       .filter((c) => {
@@ -179,7 +203,7 @@ export function RightInspectorDrawer() {
         const bOff = offlineCameraIds[b.id] ? 1 : 0;
         return aOff - bOff;
       });
-  }, [camFilter, camSearch, cameras, offlineCameraIds]);
+  }, [activeDrawerTab, camFilter, camSearch, cameras, offlineCameraIds]);
 
   if (!hudVisible) return null;
 

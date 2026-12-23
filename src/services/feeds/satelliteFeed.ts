@@ -263,7 +263,7 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
       const celestrakFetches = CELESTRAK_GROUPS.map((g) =>
         fetchWithTimeout(
           `/api/celestrak/NORAD/elements/gp.php?GROUP=${g.group}&FORMAT=tle`,
-          7500
+          10000
         )
           .then(async (res) => {
             if (!res.ok) return [] as TleRecord[];

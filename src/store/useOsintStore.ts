@@ -362,7 +362,7 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
   filters: {
     minAviationAltFt: 0,
     aviationFilter: 'ALL',
-    minSeismicMag: 2.5,
+    minSeismicMag: 4.0,
     statuses: {
       ACTIVE: true,
       ELEVATED: true,

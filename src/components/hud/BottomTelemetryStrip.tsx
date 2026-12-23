@@ -37,10 +37,68 @@ const CursorReadout = memo(function CursorReadout() {
   );
 });
 
+const ViewportReadout = memo(function ViewportReadout() {
+  const viewport = useOsintStore((s) => s.viewport);
+  return (
+    <div className="hidden lg:flex items-center gap-2 pl-2.5 border-l border-[#18212C] text-[#64768A]">
+      <span>Z {viewport.zoom.toFixed(2)}</span>
+      <span>P {Math.round(viewport.pitch)}°</span>
+      <span>B {Math.round(((viewport.bearing % 360) + 360) % 360)}°</span>
+    </div>
+  );
+});
+
+const FeedHealthStrip = memo(function FeedHealthStrip() {
+  const feedHealth = useOsintStore((s) => s.feedHealth);
+  return (
+    <div className="flex items-center gap-2.5 shrink-0">
+      {FEED_ORDER.map((k) => {
+        const f = feedHealth[k];
+        const dotColor =
+          f.status === 'LIVE'
+            ? 'bg-[#00D084]'
+            : f.status === 'ERROR'
+              ? 'bg-[#E5484D]'
+              : 'bg-[#E59F28]';
+        return (
+          <div
+            key={k}
+            className="hidden xl:flex items-center gap-1.5 text-[9px]"
+            title={`${f.label}: ${f.status} (${f.latencyMs}ms)`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-[1px] ${dotColor}`} />
+            <span className="text-[#8FA1B5]">{f.label}</span>
+            <span className="text-[#64768A]">{f.latencyMs}ms</span>
+          </div>
+        );
+      })}
+      <div className="flex xl:hidden items-center gap-1.5">
+        {FEED_ORDER.map((k) => {
+          const f = feedHealth[k];
+          const dotColor =
+            f.status === 'LIVE'
+              ? 'bg-[#00D084]'
+              : f.status === 'ERROR'
+                ? 'bg-[#E5484D]'
+                : 'bg-[#E59F28]';
+          return (
+            <span
+              key={k}
+              className="flex items-center gap-1 text-[9px] text-[#64768A]"
+              title={`${f.label}: ${f.status}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-[1px] ${dotColor}`} />
+              <span className="hidden md:inline">{f.label.slice(0, 3)}</span>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
 export const BottomTelemetryStrip = memo(function BottomTelemetryStrip() {
   const hudVisible = useOsintStore((s) => s.hudVisible);
-  const viewport = useOsintStore((s) => s.viewport);
-  const feedHealth = useOsintStore((s) => s.feedHealth);
   const snapshots = useOsintStore((s) => s.snapshots);
   const playbackIndex = useOsintStore((s) => s.playbackIndex);
   const setPlaybackIndex = useOsintStore((s) => s.setPlaybackIndex);
@@ -58,11 +116,7 @@ export const BottomTelemetryStrip = memo(function BottomTelemetryStrip() {
       {/* Left: Cursor Coordinates + MGRS */}
       <div className="flex items-center gap-3 min-w-0">
         <CursorReadout />
-        <div className="hidden lg:flex items-center gap-2 pl-2.5 border-l border-[#18212C] text-[#64768A]">
-          <span>Z {viewport.zoom.toFixed(2)}</span>
-          <span>P {Math.round(viewport.pitch)}°</span>
-          <span>B {Math.round(((viewport.bearing % 360) + 360) % 360)}°</span>
-        </div>
+        <ViewportReadout />
       </div>
 
       {/* Center: Snapshot Playback Scrubber */}
@@ -103,49 +157,7 @@ export const BottomTelemetryStrip = memo(function BottomTelemetryStrip() {
       </div>
 
       {/* Right: Quiet Feed Health Readouts */}
-      <div className="flex items-center gap-2.5 shrink-0">
-        {FEED_ORDER.map((k) => {
-          const f = feedHealth[k];
-          const dotColor =
-            f.status === 'LIVE'
-              ? 'bg-[#00D084]'
-              : f.status === 'ERROR'
-                ? 'bg-[#E5484D]'
-                : 'bg-[#E59F28]';
-          return (
-            <div
-              key={k}
-              className="hidden xl:flex items-center gap-1.5 text-[9px]"
-              title={`${f.label}: ${f.status} (${f.latencyMs}ms)`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-[1px] ${dotColor}`} />
-              <span className="text-[#8FA1B5]">{f.label}</span>
-              <span className="text-[#64768A]">{f.latencyMs}ms</span>
-            </div>
-          );
-        })}
-        <div className="flex xl:hidden items-center gap-1.5">
-          {FEED_ORDER.map((k) => {
-            const f = feedHealth[k];
-            const dotColor =
-              f.status === 'LIVE'
-                ? 'bg-[#00D084]'
-                : f.status === 'ERROR'
-                  ? 'bg-[#E5484D]'
-                  : 'bg-[#E59F28]';
-            return (
-              <span
-                key={k}
-                className="flex items-center gap-1 text-[9px] text-[#64768A]"
-                title={`${f.label}: ${f.status}`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-[1px] ${dotColor}`} />
-                <span className="hidden md:inline">{f.label.slice(0, 3)}</span>
-              </span>
-            );
-          })}
-        </div>
-      </div>
+      <FeedHealthStrip />
     </footer>
   );
 });

@@ -90,29 +90,32 @@ export function CommandPalette() {
       });
     }
 
-    // 3. Tracked entities match
-    const allEntities = Object.values(entitiesByLayer).flat();
-    const matchedEntities = q
-      ? allEntities.filter(
-          (e) =>
-            e.callsign.toLowerCase().includes(qLower) ||
-            e.subtitle.toLowerCase().includes(qLower) ||
-            e.id.toLowerCase().includes(qLower)
-        )
-      : allEntities.slice(0, 5);
-
-    for (const e of matchedEntities.slice(0, 8)) {
-      results.push({
-        id: `ent-${e.id}`,
-        group: 'TARGET',
-        title: `${e.callsign} (${e.layer.toUpperCase()})`,
-        subtitle: e.subtitle,
-        run: () => {
-          flyTo(e.lat, e.lon, 5.5, 22, 0);
-          selectEntity(e.id);
-          setOpen(false);
-        },
-      });
+    // 3. Tracked entities match (short-circuit at 8 hits to avoid scanning 16,000+ entries)
+    let matchedCount = 0;
+    outer: for (const list of Object.values(entitiesByLayer)) {
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (
+          !qLower ||
+          e.callsign.toLowerCase().includes(qLower) ||
+          e.subtitle.toLowerCase().includes(qLower) ||
+          e.id.toLowerCase().includes(qLower)
+        ) {
+          results.push({
+            id: `ent-${e.id}`,
+            group: 'TARGET',
+            title: `${e.callsign} (${e.layer.toUpperCase()})`,
+            subtitle: e.subtitle,
+            run: () => {
+              flyTo(e.lat, e.lon, 5.5, 22, 0);
+              selectEntity(e.id);
+              setOpen(false);
+            },
+          });
+          matchedCount += 1;
+          if (matchedCount >= 8) break outer;
+        }
+      }
     }
 
     // 4. Strategic locations & cities

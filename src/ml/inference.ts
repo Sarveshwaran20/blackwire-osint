@@ -31,58 +31,62 @@ const telemetryModel = trainedModels.telemetryModel as unknown as SerializedMlp;
 
 function runMlp(model: SerializedMlp, raw: number[]): MlPrediction {
   const [W1, b1, W2, b2, W3, b3] = model.weights;
+  const { mean, std, labels } = model;
 
-  // Standardize features
-  const x = raw.map((val, i) => (val - model.mean[i]) / (model.std[i] || 1));
+  const xLen = raw.length;
+  const x = new Float64Array(xLen);
+  for (let i = 0; i < xLen; i++) {
+    x[i] = (raw[i] - mean[i]) / (std[i] || 1);
+  }
 
-  // Layer 1 + ReLU
-  const h1 = new Array<number>(b1.length);
-  for (let j = 0; j < b1.length; j++) {
+  const h1Len = b1.length;
+  const h1 = new Float64Array(h1Len);
+  for (let j = 0; j < h1Len; j++) {
     let sum = b1[j];
-    for (let i = 0; i < x.length; i++) sum += x[i] * W1[i][j];
+    for (let i = 0; i < xLen; i++) sum += x[i] * W1[i][j];
     h1[j] = sum > 0 ? sum : 0;
   }
 
-  // Layer 2 + ReLU
-  const h2 = new Array<number>(b2.length);
-  for (let j = 0; j < b2.length; j++) {
+  const h2Len = b2.length;
+  const h2 = new Float64Array(h2Len);
+  for (let j = 0; j < h2Len; j++) {
     let sum = b2[j];
-    for (let i = 0; i < h1.length; i++) sum += h1[i] * W2[i][j];
+    for (let i = 0; i < h1Len; i++) sum += h1[i] * W2[i][j];
     h2[j] = sum > 0 ? sum : 0;
   }
 
-  // Output logits + Softmax
-  const logits = new Array<number>(b3.length);
+  const outLen = b3.length;
+  const logits = new Float64Array(outLen);
   let maxLogit = -Infinity;
-  for (let j = 0; j < b3.length; j++) {
+  for (let j = 0; j < outLen; j++) {
     let sum = b3[j];
-    for (let i = 0; i < h2.length; i++) sum += h2[i] * W3[i][j];
+    for (let i = 0; i < h2Len; i++) sum += h2[i] * W3[i][j];
     logits[j] = sum;
     if (sum > maxLogit) maxLogit = sum;
   }
 
   let expSum = 0;
-  const exps = logits.map((l) => {
-    const e = Math.exp(l - maxLogit);
+  for (let j = 0; j < outLen; j++) {
+    const e = Math.exp(logits[j] - maxLogit);
+    logits[j] = e;
     expSum += e;
-    return e;
-  });
+  }
 
-  const probs = exps.map((e) => e / (expSum || 1));
+  const invSum = 1 / (expSum || 1);
   let bestIdx = 0;
-  for (let i = 1; i < probs.length; i++) {
-    if (probs[i] > probs[bestIdx]) bestIdx = i;
+  const probabilities: Array<{ label: string; prob: number }> = new Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const prob = logits[i] * invSum;
+    probabilities[i] = { label: labels[i], prob };
+    if (prob > probabilities[bestIdx].prob) bestIdx = i;
   }
 
   return {
     modelName: model.name,
     predictedIndex: bestIdx,
-    predictedLabel: model.labels[bestIdx] ?? 'UNKNOWN',
-    confidence: probs[bestIdx] ?? 0,
-    probabilities: model.labels.map((label, idx) => ({
-      label,
-      prob: probs[idx] ?? 0,
-    })),
+    predictedLabel: labels[bestIdx] ?? 'UNKNOWN',
+    confidence: probabilities[bestIdx]?.prob ?? 0,
+    probabilities,
     valAccuracy: model.metrics.valAccuracy,
   };
 }
