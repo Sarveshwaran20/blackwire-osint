@@ -247,7 +247,7 @@ export const osintEventsFeedAdapter: FeedAdapter<TrackedEntity> = {
           { lat: 40.01, lon: -105.27, label: 'Boulder SWPC', tLat: 76.53, tLon: -68.7, tLabel: 'Thule HF Relay' },
         ];
 
-        for (let i = 0; i < Math.min(4, alerts.length); i++) {
+        for (let i = 0; i < Math.min(6, alerts.length); i++) {
           const a = alerts[i];
           const msg = (a.message ?? '').replace(/\r/g, ' ').replace(/\s+/g, ' ').trim();
           const watchLine =
@@ -300,7 +300,7 @@ export const osintEventsFeedAdapter: FeedAdapter<TrackedEntity> = {
         const ct = feodoRes.headers.get('content-type') ?? '';
         if (ct.includes('json')) {
           const list = (await feodoRes.json()) as FeodoC2Entry[];
-          for (let i = 0; i < Math.min(8, list.length); i++) {
+          for (let i = 0; i < Math.min(24, list.length); i++) {
             const c2 = list[i];
             if (!c2.ip_address) continue;
             const hub = COUNTRY_HUBS[c2.country ?? 'US'] ?? COUNTRY_HUBS.US;
@@ -350,7 +350,7 @@ export const osintEventsFeedAdapter: FeedAdapter<TrackedEntity> = {
 
     const latencyMs = Math.round(performance.now() - started);
     const hasLive = liveItems.length > 0;
-    const items = hasLive ? [...liveItems, ...toCuratedEntities().slice(0, 3)] : toCuratedEntities();
+    const items = hasLive ? liveItems : toCuratedEntities();
 
     const result: FeedFetchResult<TrackedEntity> = {
       items,

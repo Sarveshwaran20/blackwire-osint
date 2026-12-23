@@ -2,9 +2,9 @@ import type { TrackedEntity } from '../../types/osint';
 import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './types';
 
 const USGS_URL =
-  'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson';
+  'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson';
 const EONET_URL =
-  'https://eonet.gsfc.nasa.gov/api/v3/events?limit=18&status=open';
+  'https://eonet.gsfc.nasa.gov/api/v3/events?limit=40&status=open';
 
 interface UsgsFeature {
   id: string;
@@ -215,7 +215,7 @@ export const seismicFeedAdapter: FeedAdapter<TrackedEntity> = {
       const usgsRes = await fetchWithTimeout(USGS_URL, 6500);
       if (usgsRes.ok) {
         const json = (await usgsRes.json()) as { features?: UsgsFeature[] };
-        const features = (json.features ?? []).slice(0, 65);
+        const features = (json.features ?? []).slice(0, 180);
         for (const f of features) {
           if (!f.geometry?.coordinates) continue;
           const [lon, lat, depthKm = 10] = f.geometry.coordinates;
@@ -267,7 +267,7 @@ export const seismicFeedAdapter: FeedAdapter<TrackedEntity> = {
       const eonetRes = await fetchWithTimeout(EONET_URL, 5500);
       if (eonetRes.ok) {
         const eonetJson = (await eonetRes.json()) as EonetResponse;
-        for (const ev of (eonetJson.events ?? []).slice(0, 14)) {
+        for (const ev of (eonetJson.events ?? []).slice(0, 32)) {
           const latestGeom = ev.geometry?.[ev.geometry.length - 1];
           if (!latestGeom || !Array.isArray(latestGeom.coordinates)) continue;
           if (typeof latestGeom.coordinates[0] !== 'number') continue;

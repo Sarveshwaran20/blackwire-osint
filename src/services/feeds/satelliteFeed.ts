@@ -14,11 +14,15 @@ interface TleRecord {
 }
 
 const CELESTRAK_GROUPS: ReadonlyArray<{ group: string; limit: number }> = [
-  { group: 'stations', limit: 16 },
-  { group: 'weather', limit: 22 },
-  { group: 'gps-ops', limit: 20 },
-  { group: 'galileo', limit: 16 },
-  { group: 'resource', limit: 22 },
+  { group: 'stations', limit: 20 },
+  { group: 'weather', limit: 26 },
+  { group: 'gps-ops', limit: 24 },
+  { group: 'galileo', limit: 20 },
+  { group: 'glo-ops', limit: 18 },
+  { group: 'beidou', limit: 22 },
+  { group: 'resource', limit: 28 },
+  { group: 'science', limit: 20 },
+  { group: 'iridium-NEXT', limit: 24 },
 ];
 
 let activeTles: TleRecord[] = [];

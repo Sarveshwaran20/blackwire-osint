@@ -220,7 +220,7 @@ export function useFeedEngine() {
     manualRefreshCallback = refreshLiveFeeds;
     void refreshLiveFeeds();
 
-    // Smooth real-time kinematic tick every 2.8s (SGP4 on live NORAD TLEs + short extrapolation on live fixes)
+    // Smooth kinematic tick every 4.0s (SGP4 on live NORAD TLEs + bounded short extrapolation)
     let tickCount = 0;
     const motionTimer = window.setInterval(() => {
       if (document.hidden) return;
@@ -229,7 +229,7 @@ export function useFeedEngine() {
 
       tickCount++;
       const nextSat = propagateSatellitesAt(new Date());
-      const nextAv = advanceAviationFleet(s.entitiesByLayer.aviation, 2.8);
+      const nextAv = advanceAviationFleet(s.entitiesByLayer.aviation, 4.0);
       const nextMar = advanceMaritimeFleet(s.entitiesByLayer.maritime);
 
       if (nextSat.length > 0 || s.entitiesByLayer.satellites.length > 0) {
@@ -245,7 +245,7 @@ export function useFeedEngine() {
       if (tickCount % 3 === 0) {
         s.pushSnapshot();
       }
-    }, 2800);
+    }, 4000);
 
     // Periodic live endpoint refresh every 45s
     const liveRefreshTimer = window.setInterval(() => {

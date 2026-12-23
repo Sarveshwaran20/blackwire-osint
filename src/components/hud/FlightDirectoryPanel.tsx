@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { Plane, Search, X } from 'lucide-react';
 import { type AviationRoleFilter, useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
@@ -44,6 +44,7 @@ export function FlightDirectoryPanel() {
   const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
 
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [sortBy, setSortBy] = useState<FlightSortKey>('ALT');
 
   const roleCounts = useMemo(() => {
@@ -65,7 +66,7 @@ export function FlightDirectoryPanel() {
   }, [aviationEntities, minAltFt]);
 
   const filteredFlights = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const list: TrackedEntity[] = [];
 
     for (const e of aviationEntities) {
@@ -105,7 +106,7 @@ export function FlightDirectoryPanel() {
     });
 
     return list;
-  }, [aviationEntities, aviationFilter, minAltFt, search, sortBy]);
+  }, [aviationEntities, aviationFilter, minAltFt, deferredSearch, sortBy]);
 
   const handleRoleSelect = (role: AviationRoleFilter) => {
     setAviationFilter(role);

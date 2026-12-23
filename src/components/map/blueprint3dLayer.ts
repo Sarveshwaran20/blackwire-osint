@@ -102,31 +102,25 @@ void main() {
 }
 
 // Local swept-wing 3D aircraft triangles (local X = right wing, Y = nose forward (+), Z = meters)
-// Each triangle triplet is [dx, dy, dzOffset]
-const JET_TRIS: Array<[number, number, number]> = [
-  // Left & Right main swept wings
+const JET_TRIS: ReadonlyArray<[number, number, number]> = [
   [0, 0.95, 0],
   [-0.95, -0.35, -1500],
   [0, -0.15, 1200],
   [0, 0.95, 0],
   [0, -0.15, 1200],
   [0.95, -0.35, -1500],
-  // Fuselage center spine
   [0, 1.05, 800],
   [-0.18, -0.82, 0],
   [0.18, -0.82, 0],
-  // Horizontal tailplane
   [0, -0.48, 400],
   [-0.45, -0.92, -600],
   [0.45, -0.92, -600],
-  // Vertical tailfin rising in Z
   [0, -0.38, 1200],
   [0, -0.95, 1200],
   [0, -0.92, 9500],
 ];
 
-// High-aspect UAV / Drone silhouette
-const DRONE_TRIS: Array<[number, number, number]> = [
+const DRONE_TRIS: ReadonlyArray<[number, number, number]> = [
   [0, 0.9, 500],
   [-1.35, 0.05, 0],
   [1.35, 0.05, 0],
@@ -138,8 +132,7 @@ const DRONE_TRIS: Array<[number, number, number]> = [
   [0.42, -0.95, 3800],
 ];
 
-// Satellite solar arrays + bus
-const SAT_TRIS: Array<[number, number, number]> = [
+const SAT_TRIS: ReadonlyArray<[number, number, number]> = [
   [-1.25, 0.25, 0],
   [-0.3, 0.25, 0],
   [-1.25, -0.25, 0],
@@ -158,18 +151,43 @@ const SAT_TRIS: Array<[number, number, number]> = [
 ];
 
 const FLOATS_PER_VERT = 7; // x, y, alt, r, g, b, a
+const DEG_TO_RAD = Math.PI / 180;
 
-function pushVert(
-  arr: number[],
-  x: number,
-  y: number,
-  alt: number,
-  r: number,
-  g: number,
-  b: number,
-  a: number
-) {
-  arr.push(x, y, alt, r, g, b, a);
+class GrowFloatBuffer {
+  data: Float32Array;
+  len = 0;
+
+  constructor(initialFloats: number) {
+    this.data = new Float32Array(initialFloats);
+  }
+
+  reset() {
+    this.len = 0;
+  }
+
+  private ensure(extra: number) {
+    const needed = this.len + extra;
+    if (needed <= this.data.length) return;
+    let nextCap = this.data.length * 2;
+    while (nextCap < needed) nextCap *= 2;
+    const grown = new Float32Array(nextCap);
+    grown.set(this.data.subarray(0, this.len));
+    this.data = grown;
+  }
+
+  pushVert(x: number, y: number, alt: number, r: number, g: number, b: number, a: number) {
+    this.ensure(FLOATS_PER_VERT);
+    const d = this.data;
+    const i = this.len;
+    d[i] = x;
+    d[i + 1] = y;
+    d[i + 2] = alt;
+    d[i + 3] = r;
+    d[i + 4] = g;
+    d[i + 5] = b;
+    d[i + 6] = a;
+    this.len = i + FLOATS_PER_VERT;
+  }
 }
 
 export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerController {
@@ -183,35 +201,37 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
   let dirty = true;
   let lastZoomBucket = -1;
   let lastCenterBucket = '';
-  let lineVerts = new Float32Array(0);
-  let triVerts = new Float32Array(0);
+
+  const lineScratch = new GrowFloatBuffer(120_000);
+  const triScratch = new GrowFloatBuffer(360_000);
   let lineCount = 0;
   let triCount = 0;
+  let lineVboCapBytes = 0;
+  let triVboCapBytes = 0;
 
   let lineVbo: WebGLBuffer | null = null;
   let triVbo: WebGLBuffer | null = null;
   const programCache = new Map<string, ProgramEntry>();
 
   function rebuildGeometry(zoom: number) {
-    const lines: number[] = [];
-    const tris: number[] = [];
+    lineScratch.reset();
+    triScratch.reset();
 
-    // Scale icon size in Mercator world coords [0..1] smoothly across zoom levels
     const clampedZoom = Math.max(0.8, Math.min(13, zoom));
     const planeRadiusMerc = 0.0044 / Math.pow(2, clampedZoom * 0.72);
     const groundCrossMerc = planeRadiusMerc * 0.45;
     const vecLenMerc = planeRadiusMerc * 2.2;
 
-    // Smart viewport culling & LOD so 10,500+ flights render at 60fps in 3D Blueprint mode
     const useBounds = zoom >= 2.5;
     const bounds = useBounds ? map.getBounds() : null;
     const west = bounds ? bounds.getWest() - 8 : -180;
     const east = bounds ? bounds.getEast() + 8 : 180;
     const south = bounds ? bounds.getSouth() - 6 : -85;
     const north = bounds ? bounds.getNorth() + 6 : 85;
-    const civilStride = zoom < 2.5 && state.aircraft.length > 3200
-      ? Math.ceil(state.aircraft.length / 3200)
-      : 1;
+    const civilStride =
+      zoom < 2.5 && state.aircraft.length > 2800
+        ? Math.ceil(state.aircraft.length / 2800)
+        : 1;
 
     for (let i = 0; i < state.aircraft.length; i++) {
       const ac = state.aircraft[i];
@@ -228,11 +248,8 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
       }
 
       const mc = maplibregl.MercatorCoordinate.fromLngLat([ac.lon, ac.lat], 0);
-
-      // Exaggerated readable blueprint flight altitude in meters
       const altM = Math.max(18_000, Math.min(260_000, ac.altitude * 14));
 
-      // Color tuple [r, g, b]
       let r = 0.0;
       let g = 0.88;
       let b = 1.0;
@@ -250,46 +267,44 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
         b = 0.13;
       }
 
-      // 1. Vertical blueprint altitude tether (ground -> flying aircraft)
       const stemAlpha = isSelected ? 0.95 : role === 'CIVIL' ? 0.28 : 0.62;
-      pushVert(lines, mc.x, mc.y, 0, r * 0.55, g * 0.65, b * 0.85, stemAlpha * 0.5);
-      pushVert(lines, mc.x, mc.y, altM, r, g, b, stemAlpha);
+      lineScratch.pushVert(mc.x, mc.y, 0, r * 0.55, g * 0.65, b * 0.85, stemAlpha * 0.5);
+      lineScratch.pushVert(mc.x, mc.y, altM, r, g, b, stemAlpha);
 
-      // 2. Ground footprint shadow '+' crosshair at z=0
       const crossAlpha = isSelected ? 0.9 : 0.32;
-      pushVert(lines, mc.x - groundCrossMerc, mc.y, 0, r, g, b, crossAlpha);
-      pushVert(lines, mc.x + groundCrossMerc, mc.y, 0, r, g, b, crossAlpha);
-      pushVert(lines, mc.x, mc.y - groundCrossMerc, 0, r, g, b, crossAlpha);
-      pushVert(lines, mc.x, mc.y + groundCrossMerc, 0, r, g, b, crossAlpha);
+      lineScratch.pushVert(mc.x - groundCrossMerc, mc.y, 0, r, g, b, crossAlpha);
+      lineScratch.pushVert(mc.x + groundCrossMerc, mc.y, 0, r, g, b, crossAlpha);
+      lineScratch.pushVert(mc.x, mc.y - groundCrossMerc, 0, r, g, b, crossAlpha);
+      lineScratch.pushVert(mc.x, mc.y + groundCrossMerc, 0, r, g, b, crossAlpha);
 
-      // Heading rotation in Mercator space (0 deg = North = -Y in Mercator!)
-      const hdgRad = (ac.heading * Math.PI) / 180;
+      const hdgRad = ac.heading * DEG_TO_RAD;
       const sinH = Math.sin(hdgRad);
       const cosH = Math.cos(hdgRad);
 
-      // 3. Elevated 3D heading vector at flight altitude (MIL/DRONE/Selected or zoomed in)
       if (isSelected || role !== 'CIVIL' || zoom >= 4.2) {
         const vx = sinH * vecLenMerc;
         const vy = -cosH * vecLenMerc;
-        pushVert(lines, mc.x, mc.y, altM, r, g, b, isSelected ? 0.95 : 0.58);
-        pushVert(lines, mc.x + vx, mc.y + vy, altM, r, g, b, 0.12);
+        lineScratch.pushVert(mc.x, mc.y, altM, r, g, b, isSelected ? 0.95 : 0.58);
+        lineScratch.pushVert(mc.x + vx, mc.y + vy, altM, r, g, b, 0.12);
       }
 
-      // 4. 3D Aircraft Mesh at altitude altM
       const mesh = role === 'DRONE' ? DRONE_TRIS : JET_TRIS;
-      const scale = isSelected ? planeRadiusMerc * 1.45 : role !== 'CIVIL' ? planeRadiusMerc * 1.15 : planeRadiusMerc;
+      const scale = isSelected
+        ? planeRadiusMerc * 1.45
+        : role !== 'CIVIL'
+          ? planeRadiusMerc * 1.15
+          : planeRadiusMerc;
+      const triAlpha = isSelected ? 0.98 : 0.92;
       for (let t = 0; t < mesh.length; t++) {
         const [lx, ly, lz] = mesh[t];
-        // Local forward (+ly) maps along heading (sinH, -cosH); right (+lx) maps (cosH, sinH)
         const wx = mc.x + (lx * cosH + ly * sinH) * scale;
         const wy = mc.y + (lx * sinH - ly * cosH) * scale;
         const wz = altM + lz;
         const shade = lz > 0 ? 1.0 : 0.82;
-        pushVert(tris, wx, wy, wz, r * shade, g * shade, b * shade, isSelected ? 0.98 : 0.92);
+        triScratch.pushVert(wx, wy, wz, r * shade, g * shade, b * shade, triAlpha);
       }
     }
 
-    // 3D Orbiting Satellites higher above aircraft layer
     const satScale = planeRadiusMerc * 1.45;
     for (let i = 0; i < state.satellites.length; i++) {
       const sat = state.satellites[i];
@@ -301,27 +316,42 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
       const g = isSelected ? 1.0 : 0.52;
       const b = 1.0;
 
-      // Nadir telemetry line from orbital bus down to sub-satellite point
-      pushVert(lines, mc.x, mc.y, 0, r * 0.5, g * 0.5, b * 0.8, 0.2);
-      pushVert(lines, mc.x, mc.y, satAltM, r, g, b, isSelected ? 0.9 : 0.5);
+      lineScratch.pushVert(mc.x, mc.y, 0, r * 0.5, g * 0.5, b * 0.8, 0.2);
+      lineScratch.pushVert(mc.x, mc.y, satAltM, r, g, b, isSelected ? 0.9 : 0.5);
 
-      const hdgRad = (sat.heading * Math.PI) / 180;
+      const hdgRad = sat.heading * DEG_TO_RAD;
       const sinH = Math.sin(hdgRad);
       const cosH = Math.cos(hdgRad);
       for (let t = 0; t < SAT_TRIS.length; t++) {
         const [lx, ly, lz] = SAT_TRIS[t];
         const wx = mc.x + (lx * cosH + ly * sinH) * satScale;
         const wy = mc.y + (lx * sinH - ly * cosH) * satScale;
-        pushVert(tris, wx, wy, satAltM + lz, r, g, b, 0.95);
+        triScratch.pushVert(wx, wy, satAltM + lz, r, g, b, 0.95);
       }
     }
 
-    lineVerts = new Float32Array(lines);
-    triVerts = new Float32Array(tris);
-    lineCount = lines.length / FLOATS_PER_VERT;
-    triCount = tris.length / FLOATS_PER_VERT;
+    lineCount = lineScratch.len / FLOATS_PER_VERT;
+    triCount = triScratch.len / FLOATS_PER_VERT;
     dirty = true;
     lastZoomBucket = Math.round(zoom * 4);
+  }
+
+  function uploadBuffer(
+    gl: WebGL2RenderingContext,
+    vbo: WebGLBuffer | null,
+    scratch: GrowFloatBuffer,
+    prevCapBytes: number
+  ): number {
+    if (!vbo || scratch.len === 0) return prevCapBytes;
+    const byteLength = scratch.len * 4;
+    const view = scratch.data.subarray(0, scratch.len);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    if (byteLength <= prevCapBytes) {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
+      return prevCapBytes;
+    }
+    gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
+    return byteLength;
   }
 
   const layer: maplibregl.CustomLayerInterface = {
@@ -343,6 +373,8 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
       programCache.clear();
       lineVbo = null;
       triVbo = null;
+      lineVboCapBytes = 0;
+      triVboCapBytes = 0;
     },
 
     render(glRaw, options) {
@@ -350,21 +382,16 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
       const gl = glRaw as WebGL2RenderingContext;
       const zoom = map.getZoom();
       const zoomBucket = Math.round(zoom * 4);
-      const centerBucket = zoom >= 2.5
-        ? `${Math.round(map.getCenter().lng)}:${Math.round(map.getCenter().lat)}`
-        : 'global';
+      const centerBucket =
+        zoom >= 2.5
+          ? `${Math.round(map.getCenter().lng)}:${Math.round(map.getCenter().lat)}`
+          : 'global';
 
       if (dirty || zoomBucket !== lastZoomBucket || centerBucket !== lastCenterBucket) {
         lastCenterBucket = centerBucket;
         rebuildGeometry(zoom);
-        if (lineVbo && lineVerts.length > 0) {
-          gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
-          gl.bufferData(gl.ARRAY_BUFFER, lineVerts, gl.DYNAMIC_DRAW);
-        }
-        if (triVbo && triVerts.length > 0) {
-          gl.bindBuffer(gl.ARRAY_BUFFER, triVbo);
-          gl.bufferData(gl.ARRAY_BUFFER, triVerts, gl.DYNAMIC_DRAW);
-        }
+        lineVboCapBytes = uploadBuffer(gl, lineVbo, lineScratch, lineVboCapBytes);
+        triVboCapBytes = uploadBuffer(gl, triVbo, triScratch, triVboCapBytes);
         dirty = false;
       }
 

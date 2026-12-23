@@ -84,7 +84,7 @@ export function advanceMaritimeFleet(current: TrackedEntity[]): TrackedEntity[] 
       continue;
     }
 
-    const distKm = Math.max(0.015, ((v.speed * 1.852) / 3600) * 2.8);
+    const distKm = Math.max(0.015, ((v.speed * 1.852) / 3600) * 4.0);
     const radHdg = v.heading * DEG_TO_RAD;
     const dLat = (distKm * Math.cos(radHdg)) / 111.32;
     const cosLat = Math.max(0.18, Math.cos(v.lat * DEG_TO_RAD));

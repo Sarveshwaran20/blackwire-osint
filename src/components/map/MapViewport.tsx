@@ -34,6 +34,20 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
+const orbitSegmentCache = new WeakMap<
+  Array<[number, number]>,
+  Array<Array<[number, number]>>
+>();
+
+function getCachedOrbitSegments(path: Array<[number, number]>): Array<Array<[number, number]>> {
+  let cached = orbitSegmentCache.get(path);
+  if (!cached) {
+    cached = splitAntiMeridianLine(path);
+    orbitSegmentCache.set(path, cached);
+  }
+  return cached;
+}
+
 const BLUEPRINT_WORLD_TINT_FC: GeoJSON.FeatureCollection = {
   type: 'FeatureCollection',
   features: [
@@ -1184,14 +1198,13 @@ export function MapViewport() {
     if (src) src.setData({ type: 'FeatureCollection', features: fovFeatures });
   }, [visibleCameras, selectedEntityId, styleReadyTick]);
 
-  // Sync static overlays (seismic, cyber/recon great-circle arcs, operator range rings, sat footprint)
+  // Sync static overlays (seismic epicenters & cyber/recon great-circle arcs) ONLY when static layers change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
     const seismicFeatures: GeoJSON.Feature[] = [];
     const arcFeatures: GeoJSON.Feature[] = [];
-    const ringFeatures: GeoJSON.Feature[] = [];
 
     for (const e of visibleStaticEntities) {
       if (e.layer === 'seismic') {
@@ -1238,19 +1251,42 @@ export function MapViewport() {
       }
     }
 
-    const selectedSat = selectedEntityId
-      ? visibleMovingEntities.find(
-          (e) => e.id === selectedEntityId && e.layer === 'satellites' && e.footprintKm
-        )
-      : undefined;
-    if (selectedSat?.footprintKm) {
+    const seisSrc = map.getSource('seismic-source') as maplibregl.GeoJSONSource | undefined;
+    if (seisSrc) seisSrc.setData({ type: 'FeatureCollection', features: seismicFeatures });
+
+    const arcsSrc = map.getSource('arcs-source') as maplibregl.GeoJSONSource | undefined;
+    if (arcsSrc) arcsSrc.setData({ type: 'FeatureCollection', features: arcFeatures });
+  }, [visibleStaticEntities, styleReadyTick]);
+
+  const selectedSatForRing = useMemo(() => {
+    if (!selectedEntityId || !selectedEntityId.startsWith('sat-')) return null;
+    return (
+      visibleMovingEntities.find(
+        (e) => e.id === selectedEntityId && e.layer === 'satellites' && e.footprintKm
+      ) ?? null
+    );
+  }, [selectedEntityId, visibleMovingEntities]);
+
+  // Sync operator range rings & selected satellite sensor footprint without touching static overlays
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const ringFeatures: GeoJSON.Feature[] = [];
+
+    if (selectedSatForRing?.footprintKm) {
       ringFeatures.push({
         type: 'Feature',
         properties: { color: '#A855F7', fillOpacity: 0.08 },
         geometry: {
           type: 'Polygon',
           coordinates: [
-            generateCircleRing(selectedSat.lon, selectedSat.lat, selectedSat.footprintKm, 72),
+            generateCircleRing(
+              selectedSatForRing.lon,
+              selectedSatForRing.lat,
+              selectedSatForRing.footprintKm,
+              72
+            ),
           ],
         },
       });
@@ -1267,15 +1303,9 @@ export function MapViewport() {
       });
     }
 
-    const setSrc = (name: string, features: GeoJSON.Feature[]) => {
-      const src = map.getSource(name) as maplibregl.GeoJSONSource | undefined;
-      if (src) src.setData({ type: 'FeatureCollection', features });
-    };
-
-    setSrc('seismic-source', seismicFeatures);
-    setSrc('arcs-source', arcFeatures);
-    setSrc('range-rings-source', ringFeatures);
-  }, [visibleStaticEntities, visibleMovingEntities, rangeRings, selectedEntityId, styleReadyTick]);
+    const ringSrc = map.getSource('range-rings-source') as maplibregl.GeoJSONSource | undefined;
+    if (ringSrc) ringSrc.setData({ type: 'FeatureCollection', features: ringFeatures });
+  }, [rangeRings, selectedSatForRing, styleReadyTick]);
 
   // Sync dynamic WebGL GeoJSON entity sources cleanly
   useEffect(() => {
@@ -1289,15 +1319,17 @@ export function MapViewport() {
 
     let selectedEntity: TrackedEntity | undefined;
 
-    for (const c of visibleCameras) {
-      if (c.id === selectedEntityId) {
-        selectedEntity = c;
-        selectedFeatures.push({
-          type: 'Feature',
-          properties: { id: c.id },
-          geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
-        });
-        break;
+    if (selectedEntityId && selectedEntityId.startsWith('cam-')) {
+      for (const c of visibleCameras) {
+        if (c.id === selectedEntityId) {
+          selectedEntity = c;
+          selectedFeatures.push({
+            type: 'Feature',
+            properties: { id: c.id },
+            geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
+          });
+          break;
+        }
       }
     }
 
@@ -1412,7 +1444,7 @@ export function MapViewport() {
 
       if (e.layer === 'satellites' && e.orbitPath && e.orbitPath.length > 1) {
         if (showTrails || isSelected) {
-          const segs = splitAntiMeridianLine(e.orbitPath);
+          const segs = getCachedOrbitSegments(e.orbitPath);
           for (const seg of segs) {
             trailFeatures.push({
               type: 'Feature',

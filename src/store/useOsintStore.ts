@@ -519,7 +519,7 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
       entities: { ...state.entitiesByLayer },
     };
     set((s) => ({
-      snapshots: [...s.snapshots, snap].slice(-36), // Keep last ~36 snapshots (~3 min at 5s interval)
+      snapshots: [...s.snapshots, snap].slice(-18), // Bound retained entity generations cleanly
     }));
   },
   playbackIndex: null,

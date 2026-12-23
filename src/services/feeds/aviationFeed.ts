@@ -12,8 +12,7 @@ const ADSB_LOL_BASE = '/api/adsb-lol';
 const ADSB_FI_BASE = '/api/adsb-fi';
 const AIRLABS_FLIGHTS_URL = '/api/airlabs/flights';
 
-// Major global airspace hubs queried in ~1.5s via adsb.fi + adsb.lol so real commercial traffic
-// appears immediately even while OpenSky's global dump is still downloading or rate-limited.
+// Strategic global airspace hubs alternating cleanly between adsb.fi & adsb.lol (~1.8s load)
 const GLOBAL_ADSB_HUBS: ReadonlyArray<{
   name: string;
   lat: number;
@@ -24,12 +23,19 @@ const GLOBAL_ADSB_HUBS: ReadonlyArray<{
   { name: 'Iberia/Lisbon', lat: 39.2, lon: -7.5, distNm: 250, source: 'lol' },
   { name: 'London/UK', lat: 51.5, lon: -0.5, distNm: 250, source: 'fi' },
   { name: 'Frankfurt/EU', lat: 50.0, lon: 8.6, distNm: 250, source: 'lol' },
+  { name: 'Istanbul/EMed', lat: 41.0, lon: 29.0, distNm: 250, source: 'fi' },
   { name: 'NewYork/USEast', lat: 40.7, lon: -74.0, distNm: 250, source: 'fi' },
+  { name: 'Chicago/Midwest', lat: 41.9, lon: -87.9, distNm: 250, source: 'lol' },
+  { name: 'Miami/Caribbean', lat: 25.8, lon: -80.3, distNm: 250, source: 'fi' },
   { name: 'LosAngeles/USWest', lat: 34.0, lon: -118.2, distNm: 250, source: 'lol' },
+  { name: 'SaoPaulo/LatAm', lat: -23.5, lon: -46.6, distNm: 250, source: 'fi' },
   { name: 'Dubai/Gulf', lat: 25.2, lon: 55.3, distNm: 250, source: 'fi' },
-  { name: 'Mumbai/India', lat: 19.1, lon: 72.9, distNm: 250, source: 'lol' },
-  { name: 'Singapore/SEA', lat: 1.4, lon: 103.9, distNm: 250, source: 'fi' },
+  { name: 'Delhi/NorthIndia', lat: 28.6, lon: 77.2, distNm: 250, source: 'fi' },
+  { name: 'Mumbai/WestIndia', lat: 19.1, lon: 72.9, distNm: 250, source: 'lol' },
+  { name: 'Bengaluru/SouthIndia', lat: 13.0, lon: 77.6, distNm: 250, source: 'fi' },
+  { name: 'Singapore/SEA', lat: 1.4, lon: 103.9, distNm: 250, source: 'lol' },
   { name: 'Tokyo/EastAsia', lat: 35.6, lon: 139.8, distNm: 250, source: 'lol' },
+  { name: 'Sydney/Oceania', lat: -33.9, lon: 151.2, distNm: 250, source: 'fi' },
 ];
 
 const UAV_TYPE_CODES = new Set([
@@ -664,10 +670,15 @@ export const aviationFeedAdapter: FeedAdapter<TrackedEntity> = {
       );
     });
 
-    const viewportFocusPromise = fetchJsonSafe(
-      `${ADSB_LOL_BASE}/lat/${focusPoint.lat.toFixed(2)}/lon/${focusPoint.lon.toFixed(2)}/dist/250`,
-      6500
-    ).then((raw) => ({ items: extractAdsbArray(raw), isMilFeed: false, provider: 'adsb.lol' }));
+    const nearExistingHub = GLOBAL_ADSB_HUBS.some(
+      (h) => Math.hypot(h.lat - focusPoint.lat, h.lon - focusPoint.lon) < 2.6
+    );
+    const viewportFocusPromise = nearExistingHub
+      ? Promise.resolve({ items: [] as AdsbAircraftRaw[], isMilFeed: false, provider: 'adsb.lol' })
+      : fetchJsonSafe(
+          `${ADSB_LOL_BASE}/lat/${focusPoint.lat.toFixed(2)}/lon/${focusPoint.lon.toFixed(2)}/dist/250`,
+          6500
+        ).then((raw) => ({ items: extractAdsbArray(raw), isMilFeed: false, provider: 'adsb.lol' }));
 
     const airLabsPromise = airlabsApiKey
       ? fetchJsonSafe(`${AIRLABS_FLIGHTS_URL}?api_key=${encodeURIComponent(airlabsApiKey)}`, 9000).then(
