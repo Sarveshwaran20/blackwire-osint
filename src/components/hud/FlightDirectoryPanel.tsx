@@ -7,6 +7,7 @@ import {
   matchesSatelliteFilter,
   searchLiveNoradSatellites,
 } from '../../services/feeds/satelliteFeed';
+import { decodeMmsiFlagState } from '../../services/registryService';
 import { type AviationRoleFilter, useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
 
@@ -14,6 +15,7 @@ const EMPTY_LIST: TrackedEntity[] = [];
 
 type DirectoryDomain = 'AIR' | 'SEA' | 'SAT';
 type SeaFilter = 'ALL' | 'CARGO' | 'TANKER' | 'MIL';
+type SeaGroupMode = 'FLAT' | 'FLAG';
 type SatGroupMode = 'ORIGIN' | 'MAKER' | 'FLAT';
 type SortKey = 'ALT' | 'SPD' | 'ID';
 
@@ -83,6 +85,8 @@ function formatFlightLevel(altitudeM: number): string {
 export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
   const [domain, setDomain] = useState<DirectoryDomain>('AIR');
   const [seaFilter, setSeaFilter] = useState<SeaFilter>('ALL');
+  const [seaFlagFilter, setSeaFlagFilter] = useState<string>('ALL');
+  const [seaGroupMode, setSeaGroupMode] = useState<SeaGroupMode>('FLAT');
   const [satGroupMode, setSatGroupMode] = useState<SatGroupMode>('ORIGIN');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -163,6 +167,16 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
     return { ALL: maritimeEntities.length, CARGO: cargo, TANKER: tanker, MIL: mil };
   }, [domain, maritimeEntities]);
 
+  const seaFlagOptions = useMemo(() => {
+    if (domain !== 'SEA') return [];
+    const counts = new Map<string, number>();
+    for (const v of maritimeEntities) {
+      const flag = decodeMmsiFlagState(String(v.metadata.mmsi ?? '')) ?? 'Other / Unlisted MID';
+      counts.set(flag, (counts.get(flag) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [domain, maritimeEntities]);
+
   const satCounts = useMemo(() => {
     const counts: Record<string, number> = {
       ALL: satelliteEntities.length,
@@ -220,10 +234,14 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
         if (seaFilter === 'TANKER' && !isTanker) continue;
         if (seaFilter === 'CARGO' && (isMil || isTanker)) continue;
 
+        const flag = decodeMmsiFlagState(String(v.metadata.mmsi ?? '')) ?? 'Other / Unlisted MID';
+        if (seaFlagFilter !== 'ALL' && flag !== seaFlagFilter) continue;
+
         if (q) {
           const matches =
             v.callsign.toLowerCase().includes(q) ||
             v.subtitle.toLowerCase().includes(q) ||
+            flag.toLowerCase().includes(q) ||
             String(v.metadata.mmsi ?? '').toLowerCase().includes(q) ||
             String(v.metadata.imo ?? '').toLowerCase().includes(q) ||
             String(v.metadata.destination ?? '').toLowerCase().includes(q);
@@ -267,8 +285,26 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
     satelliteEntities,
     satelliteOriginFilter,
     seaFilter,
+    seaFlagFilter,
     sortBy,
   ]);
+
+  const groupedMaritime = useMemo(() => {
+    if (domain !== 'SEA' || seaGroupMode === 'FLAT') return null;
+    const groups = new Map<string, TrackedEntity[]>();
+    for (const v of filteredItems) {
+      const flag = decodeMmsiFlagState(String(v.metadata.mmsi ?? '')) ?? 'Other / Unlisted MID';
+      let bucket = groups.get(flag);
+      if (!bucket) {
+        bucket = [];
+        groups.set(flag, bucket);
+      }
+      bucket.push(v);
+    }
+    return Array.from(groups.entries()).sort(
+      (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])
+    );
+  }, [domain, filteredItems, seaGroupMode]);
 
   // Group satellites cleanly by Country of Origin or Manufacturer when in SAT mode
   const groupedSatellites = useMemo(() => {
@@ -349,6 +385,55 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
         </div>
         <div className="text-[9.5px] text-[#64768A] truncate pl-3">
           {maker} · NORAD {String(item.metadata.noradId ?? '')}
+        </div>
+      </button>
+    );
+  };
+
+  const renderSeaRow = (item: TrackedEntity, showFlagBadge: boolean) => {
+    const selected = selectedEntityId === item.id;
+    const flag = showFlagBadge ? decodeMmsiFlagState(String(item.metadata.mmsi ?? '')) : null;
+    const shipColor =
+      item.classification === 'MIL' || item.classification === 'GOV'
+        ? '#FF4D6D'
+        : item.classification === 'INFRA'
+          ? '#E59F28'
+          : '#00D084';
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => {
+          if (!layers.maritime) setLayer('maritime', true);
+          flyTo(item.lat, item.lon, 7.2, show3D ? 48 : 20, show3D ? -15 : 0);
+          selectEntity(item.id);
+        }}
+        className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${
+          selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 font-mono-tac text-[10px]">
+          <span className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="w-1.5 h-1.5 rounded-[1px] shrink-0"
+              style={{ backgroundColor: shipColor }}
+            />
+            <span className="text-[#D8E2EC] group-hover:text-[#00D084] font-semibold truncate">
+              {item.callsign}
+            </span>
+            {flag && (
+              <span className="text-[8px] px-1 py-0 rounded-[2px] border border-[#18212C] text-[#8FA1B5] shrink-0">
+                {flag}
+              </span>
+            )}
+          </span>
+          <span className="text-[9px] text-[#8FA1B5] tabular-nums shrink-0">
+            {item.speed.toFixed(1)}kt · {item.heading}°
+          </span>
+        </div>
+        <div className="text-[9.5px] text-[#64768A] truncate pl-3">
+          MMSI {String(item.metadata.mmsi ?? '')} · {item.subtitle}
         </div>
       </button>
     );
@@ -467,35 +552,72 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
       )}
 
       {domain === 'SEA' && (
-        <div className="grid grid-cols-4 gap-1">
-          {SEA_OPTIONS.map((opt) => {
-            const active = seaFilter === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setSeaFilter(opt.id);
-                  if (!layers.maritime) setLayer('maritime', true);
-                }}
-                className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${
-                  active
-                    ? 'border-[#2C3E52] bg-white/[0.06]'
-                    : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
-                }`}
-              >
-                <div
-                  className="font-mono-tac text-[8.5px] font-semibold tracking-wider"
-                  style={{ color: active ? opt.color : undefined }}
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-4 gap-1">
+            {SEA_OPTIONS.map((opt) => {
+              const active = seaFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setSeaFilter(opt.id);
+                    if (!layers.maritime) setLayer('maritime', true);
+                  }}
+                  className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${
+                    active
+                      ? 'border-[#2C3E52] bg-white/[0.06]'
+                      : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                  }`}
                 >
-                  {opt.label}
-                </div>
-                <div className="font-mono-tac text-[8px] text-[#64768A] tabular-nums">
-                  {seaCounts[opt.id].toLocaleString()}
-                </div>
-              </button>
-            );
-          })}
+                  <div
+                    className="font-mono-tac text-[8.5px] font-semibold tracking-wider"
+                    style={{ color: active ? opt.color : undefined }}
+                  >
+                    {opt.label}
+                  </div>
+                  <div className="font-mono-tac text-[8px] text-[#64768A] tabular-nums">
+                    {seaCounts[opt.id].toLocaleString()}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <select
+              value={seaFlagFilter}
+              onChange={(e) => {
+                setSeaFlagFilter(e.target.value);
+                if (!layers.maritime) setLayer('maritime', true);
+              }}
+              className="flex-1 h-7 px-2 rounded-[2px] bg-[#06090D] border border-[#18212C] focus:border-[#00D084] font-mono-tac text-[9px] text-[#D8E2EC] focus:outline-none"
+              aria-label="Filter Vessels by Registered Flag State"
+            >
+              <option value="ALL">All Flag States (MID)</option>
+              {seaFlagOptions.map(([flag, count]) => (
+                <option key={flag} value={flag}>
+                  {flag} ({count})
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center gap-1 font-mono-tac text-[8px]">
+              {(['FLAT', 'FLAG'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setSeaGroupMode(mode)}
+                  title={mode === 'FLAG' ? 'Group ships by MMSI Flag State' : 'Flat list'}
+                  className={`px-1.5 py-1 rounded-[2px] border transition-colors ${
+                    seaGroupMode === mode
+                      ? 'border-[#00D084]/50 bg-[#00D084]/15 text-[#00D084]'
+                      : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                  }`}
+                >
+                  {mode === 'FLAG' ? 'BY FLAG' : 'FLAT'}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -674,6 +796,26 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
         <div className="py-8 text-center font-mono-tac text-[10px] text-[#64768A]">
           NO {domain} ASSETS MATCH CURRENT FILTER
         </div>
+      ) : groupedMaritime ? (
+        <div className="space-y-2.5">
+          {groupedMaritime.map(([flagName, ships]) => (
+            <div
+              key={flagName}
+              className="border border-[#18212C] rounded-[2px] bg-[#06090D] overflow-hidden"
+            >
+              <div className="px-2 py-1 border-b border-[#18212C] flex items-center justify-between font-mono-tac text-[9px] bg-[#090D12]">
+                <span className="flex items-center gap-1.5 text-[#D8E2EC] font-semibold truncate">
+                  <span className="w-1.5 h-1.5 rounded-[1px] bg-[#00D084] shrink-0" />
+                  <span className="truncate">{flagName.toUpperCase()}</span>
+                </span>
+                <span className="text-[#8FA1B5] tabular-nums shrink-0">{ships.length}</span>
+              </div>
+              <div className="divide-y divide-[#18212C]/70">
+                {ships.slice(0, 40).map((item) => renderSeaRow(item, false))}
+              </div>
+            </div>
+          ))}
+        </div>
       ) : groupedSatellites ? (
         <div className="space-y-2.5">
           {groupedSatellites.map(([groupTitle, group]) => (
@@ -760,45 +902,7 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
             }
 
             if (domain === 'SEA') {
-              const shipColor =
-                item.classification === 'MIL' || item.classification === 'GOV'
-                  ? '#FF4D6D'
-                  : item.classification === 'INFRA'
-                    ? '#E59F28'
-                    : '#00D084';
-
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (!layers.maritime) setLayer('maritime', true);
-                    flyTo(item.lat, item.lon, 7.2, show3D ? 48 : 20, show3D ? -15 : 0);
-                    selectEntity(item.id);
-                  }}
-                  className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${
-                    selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 font-mono-tac text-[10px]">
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="w-1.5 h-1.5 rounded-[1px] shrink-0"
-                        style={{ backgroundColor: shipColor }}
-                      />
-                      <span className="text-[#D8E2EC] group-hover:text-[#00D084] font-semibold truncate">
-                        {item.callsign}
-                      </span>
-                    </span>
-                    <span className="text-[9px] text-[#8FA1B5] tabular-nums shrink-0">
-                      {item.speed.toFixed(1)}kt · {item.heading}°
-                    </span>
-                  </div>
-                  <div className="text-[9.5px] text-[#64768A] truncate pl-3">
-                    MMSI {String(item.metadata.mmsi ?? '')} · {item.subtitle}
-                  </div>
-                </button>
-              );
+              return renderSeaRow(item, true);
             }
 
             return renderSatRow(item);
@@ -806,7 +910,7 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
         </div>
       )}
 
-      {!groupedSatellites && filteredItems.length > MAX_VISIBLE_ROWS && (
+      {!groupedSatellites && !groupedMaritime && filteredItems.length > MAX_VISIBLE_ROWS && (
         <div className="pt-1 pb-2 text-center font-mono-tac text-[8.5px] text-[#4F6073]">
           SHOWING TOP {MAX_VISIBLE_ROWS} OF {filteredItems.length.toLocaleString()} — USE SEARCH TO NARROW
         </div>

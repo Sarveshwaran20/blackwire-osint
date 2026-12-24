@@ -411,44 +411,98 @@ export function RegisteredDossierPanel({ entity }: Props) {
                 </div>
               )}
               {aircraftReg.originAirport && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ap = aircraftReg.originAirport;
-                    if (ap?.lat !== undefined && ap?.lon !== undefined) {
-                      flyTo(ap.lat, ap.lon, 8.2, show3D ? 42 : 0, 0);
-                    }
-                  }}
-                  className="w-full flex justify-between gap-2 text-left hover:text-[#38BDF8]"
-                >
-                  <span className="text-[#64768A] shrink-0">DEP {aircraftReg.originAirport.icao}</span>
-                  <span className="text-[#8FA1B5] truncate text-right">
-                    {aircraftReg.originAirport.airport}
-                    {aircraftReg.originAirport.countryCode
-                      ? ` (${aircraftReg.originAirport.countryCode})`
-                      : ''}
-                  </span>
-                </button>
+                <div className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ap = aircraftReg.originAirport;
+                      if (ap?.lat !== undefined && ap?.lon !== undefined) {
+                        flyTo(ap.lat, ap.lon, 8.2, show3D ? 42 : 0, 0);
+                      }
+                    }}
+                    className="w-full flex justify-between gap-2 text-left hover:text-[#38BDF8]"
+                  >
+                    <span className="text-[#64768A] shrink-0 flex items-center gap-1">
+                      <span>DEP {aircraftReg.originAirport.icao}</span>
+                      {aircraftReg.originAirport.metar?.fltCat && (
+                        <span
+                          className={`px-1 rounded-[2px] text-[7.5px] border ${
+                            aircraftReg.originAirport.metar.fltCat === 'VFR'
+                              ? 'text-[#00D084] border-[#00D084]/40'
+                              : aircraftReg.originAirport.metar.fltCat === 'MVFR'
+                                ? 'text-[#38BDF8] border-[#38BDF8]/40'
+                                : aircraftReg.originAirport.metar.fltCat === 'IFR'
+                                  ? 'text-[#FFB020] border-[#FFB020]/40'
+                                  : 'text-[#FF3B5C] border-[#FF3B5C]/40'
+                          }`}
+                        >
+                          {aircraftReg.originAirport.metar.fltCat}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[#8FA1B5] truncate text-right">
+                      {aircraftReg.originAirport.airport}
+                      {aircraftReg.originAirport.countryCode
+                        ? ` (${aircraftReg.originAirport.countryCode})`
+                        : ''}
+                    </span>
+                  </button>
+                  {aircraftReg.originAirport.metar?.rawOb && (
+                    <div
+                      className="text-[7.5px] text-[#64768A] truncate pl-1"
+                      title={aircraftReg.originAirport.metar.rawOb}
+                    >
+                      {aircraftReg.originAirport.metar.rawOb}
+                    </div>
+                  )}
+                </div>
               )}
               {aircraftReg.destAirport && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ap = aircraftReg.destAirport;
-                    if (ap?.lat !== undefined && ap?.lon !== undefined) {
-                      flyTo(ap.lat, ap.lon, 8.2, show3D ? 42 : 0, 0);
-                    }
-                  }}
-                  className="w-full flex justify-between gap-2 text-left hover:text-[#00D084]"
-                >
-                  <span className="text-[#64768A] shrink-0">ARR {aircraftReg.destAirport.icao}</span>
-                  <span className="text-[#8FA1B5] truncate text-right">
-                    {aircraftReg.destAirport.airport}
-                    {aircraftReg.destAirport.countryCode
-                      ? ` (${aircraftReg.destAirport.countryCode})`
-                      : ''}
-                  </span>
-                </button>
+                <div className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ap = aircraftReg.destAirport;
+                      if (ap?.lat !== undefined && ap?.lon !== undefined) {
+                        flyTo(ap.lat, ap.lon, 8.2, show3D ? 42 : 0, 0);
+                      }
+                    }}
+                    className="w-full flex justify-between gap-2 text-left hover:text-[#00D084]"
+                  >
+                    <span className="text-[#64768A] shrink-0 flex items-center gap-1">
+                      <span>ARR {aircraftReg.destAirport.icao}</span>
+                      {aircraftReg.destAirport.metar?.fltCat && (
+                        <span
+                          className={`px-1 rounded-[2px] text-[7.5px] border ${
+                            aircraftReg.destAirport.metar.fltCat === 'VFR'
+                              ? 'text-[#00D084] border-[#00D084]/40'
+                              : aircraftReg.destAirport.metar.fltCat === 'MVFR'
+                                ? 'text-[#38BDF8] border-[#38BDF8]/40'
+                                : aircraftReg.destAirport.metar.fltCat === 'IFR'
+                                  ? 'text-[#FFB020] border-[#FFB020]/40'
+                                  : 'text-[#FF3B5C] border-[#FF3B5C]/40'
+                          }`}
+                        >
+                          {aircraftReg.destAirport.metar.fltCat}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[#8FA1B5] truncate text-right">
+                      {aircraftReg.destAirport.airport}
+                      {aircraftReg.destAirport.countryCode
+                        ? ` (${aircraftReg.destAirport.countryCode})`
+                        : ''}
+                    </span>
+                  </button>
+                  {aircraftReg.destAirport.metar?.rawOb && (
+                    <div
+                      className="text-[7.5px] text-[#64768A] truncate pl-1"
+                      title={aircraftReg.destAirport.metar.rawOb}
+                    >
+                      {aircraftReg.destAirport.metar.rawOb}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

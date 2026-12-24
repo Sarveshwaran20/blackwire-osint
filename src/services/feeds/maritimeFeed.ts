@@ -100,7 +100,10 @@ function decodeAisShipType(code?: number): {
 
 const DEG_TO_RAD = Math.PI / 180;
 
-export function advanceMaritimeFleet(current: TrackedEntity[]): TrackedEntity[] {
+export function advanceMaritimeFleet(
+  current: TrackedEntity[],
+  dtSeconds = 4.0
+): TrackedEntity[] {
   if (current.length === 0) return current;
   const now = Date.now();
   const out = new Array<TrackedEntity>(current.length);
@@ -112,7 +115,7 @@ export function advanceMaritimeFleet(current: TrackedEntity[]): TrackedEntity[] 
       continue;
     }
 
-    const distKm = Math.max(0.015, ((v.speed * 1.852) / 3600) * 4.0);
+    const distKm = Math.max(0.015, ((v.speed * 1.852) / 3600) * dtSeconds);
     const radHdg = v.heading * DEG_TO_RAD;
     const dLat = (distKm * Math.cos(radHdg)) / 111.32;
     const cosLat = Math.max(0.18, Math.cos(v.lat * DEG_TO_RAD));

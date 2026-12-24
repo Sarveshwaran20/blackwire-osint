@@ -238,18 +238,20 @@ export function useFeedEngine() {
       if (s.playbackIndex !== null) return;
 
       tickCount++;
-      // Only propagate kinematic layers that are actively visible
+      // Only propagate kinematic layers that are actively visible; pace global-zoom air/sea updates
       if (s.layers.satellites) {
         const nextSat = propagateSatellitesAt(new Date());
         if (nextSat.length > 0 || s.entitiesByLayer.satellites.length > 0) {
           s.setLayerEntities('satellites', nextSat);
         }
       }
-      if (s.layers.aviation && s.entitiesByLayer.aviation.length > 0) {
-        s.setLayerEntities('aviation', advanceAviationFleet(s.entitiesByLayer.aviation, 4.0));
+      const runAirTick = s.viewport.zoom >= 4.2 || tickCount % 2 === 0;
+      if (s.layers.aviation && runAirTick && s.entitiesByLayer.aviation.length > 0) {
+        const dtAir = s.viewport.zoom >= 4.2 ? 4.0 : 8.0;
+        s.setLayerEntities('aviation', advanceAviationFleet(s.entitiesByLayer.aviation, dtAir));
       }
-      if (s.layers.maritime && s.entitiesByLayer.maritime.length > 0) {
-        s.setLayerEntities('maritime', advanceMaritimeFleet(s.entitiesByLayer.maritime));
+      if (s.layers.maritime && tickCount % 4 === 0 && s.entitiesByLayer.maritime.length > 0) {
+        s.setLayerEntities('maritime', advanceMaritimeFleet(s.entitiesByLayer.maritime, 16.0));
       }
 
       if (tickCount % 3 === 0) {

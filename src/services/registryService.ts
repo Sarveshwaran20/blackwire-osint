@@ -1,5 +1,16 @@
 import { fetchWithTimeout } from './feeds/types';
 
+export interface AirportMetarRecord {
+  icaoId: string;
+  fltCat?: 'VFR' | 'MVFR' | 'IFR' | 'LIFR' | string;
+  tempC?: number;
+  wdir?: number | string;
+  wspdKt?: number;
+  visib?: string | number;
+  altimHpa?: number;
+  rawOb?: string;
+}
+
 export interface AirportMeta {
   icao: string;
   iata?: string;
@@ -8,6 +19,7 @@ export interface AirportMeta {
   regionName?: string;
   lat?: number;
   lon?: number;
+  metar?: AirportMetarRecord | null;
 }
 
 export interface AircraftRegistryRecord {
@@ -40,6 +52,7 @@ export interface SatelliteRegistryRecord {
 
 const aircraftCache = new Map<string, AircraftRegistryRecord>();
 const airportCache = new Map<string, AirportMeta | null>();
+const metarCache = new Map<string, { fetchedAt: number; data: AirportMetarRecord | null }>();
 const satCache = new Map<string, SatelliteRegistryRecord>();
 
 // ITU Maritime Identification Digits (first 3 digits of MMSI) -> Registered Flag State
@@ -167,6 +180,70 @@ async function fetchJsonChecked<T>(url: string, timeoutMs = 6000): Promise<T | n
   }
 }
 
+async function fetchAirportMetars(icaos: string[]): Promise<Record<string, AirportMetarRecord>> {
+  const clean = Array.from(
+    new Set(icaos.map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z0-9]{4}$/.test(c)))
+  );
+  if (clean.length === 0) return {};
+
+  const now = Date.now();
+  const out: Record<string, AirportMetarRecord> = {};
+  const missing: string[] = [];
+
+  for (const id of clean) {
+    const cached = metarCache.get(id);
+    if (cached && now - cached.fetchedAt < 5 * 60_000) {
+      if (cached.data) out[id] = cached.data;
+    } else {
+      missing.push(id);
+    }
+  }
+
+  if (missing.length > 0) {
+    const url = `/api/metar/metar?ids=${encodeURIComponent(missing.join(','))}&format=json`;
+    const rows = await fetchJsonChecked<
+      Array<{
+        icaoId?: string;
+        fltCat?: string;
+        temp?: number;
+        wdir?: number | string;
+        wspd?: number;
+        visib?: string | number;
+        altim?: number;
+        rawOb?: string;
+      }>
+    >(url, 5500);
+
+    const seen = new Set<string>();
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const id = r.icaoId?.trim().toUpperCase();
+        if (!id) continue;
+        seen.add(id);
+        const rec: AirportMetarRecord = {
+          icaoId: id,
+          fltCat: r.fltCat,
+          tempC: typeof r.temp === 'number' ? r.temp : undefined,
+          wdir: r.wdir,
+          wspdKt: typeof r.wspd === 'number' ? r.wspd : undefined,
+          visib: r.visib,
+          altimHpa: typeof r.altim === 'number' ? Math.round(r.altim) : undefined,
+          rawOb: r.rawOb,
+        };
+        metarCache.set(id, { fetchedAt: now, data: rec });
+        out[id] = rec;
+      }
+    }
+    for (const id of missing) {
+      if (!seen.has(id)) {
+        metarCache.set(id, { fetchedAt: now, data: null });
+      }
+    }
+  }
+
+  return out;
+}
+
 async function fetchAirportMeta(icao: string): Promise<AirportMeta | null> {
   const code = icao.trim().toUpperCase();
   if (!/^[A-Z0-9]{4}$/.test(code)) return null;
@@ -264,10 +341,13 @@ export async function fetchAircraftRegistry(
     routeCode = routeData.route.trim().toUpperCase();
     const [orig, dest] = routeCode.split('-');
     if (orig && dest) {
-      [originAirport, destAirport] = await Promise.all([
+      const [oMeta, dMeta, metars] = await Promise.all([
         fetchAirportMeta(orig),
         fetchAirportMeta(dest),
+        fetchAirportMetars([orig, dest]),
       ]);
+      originAirport = oMeta ? { ...oMeta, metar: metars[oMeta.icao] ?? null } : null;
+      destAirport = dMeta ? { ...dMeta, metar: metars[dMeta.icao] ?? null } : null;
     }
   }
 

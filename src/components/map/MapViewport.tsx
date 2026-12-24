@@ -151,6 +151,7 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
       data: BLUEPRINT_GRID_FC,
     });
   }
+  addSourceIfMissing('aviation-source');
   addSourceIfMissing('entities-source');
   if (!map.getSource('terrain-dem')) {
     map.addSource('terrain-dem', {
@@ -510,7 +511,7 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     map.addLayer({
       id: 'entities-heatmap',
       type: 'heatmap',
-      source: 'entities-source',
+      source: 'aviation-source',
       layout: {
         visibility: 'none',
       },
@@ -566,11 +567,10 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     map.addLayer({
       id: 'entities-aviation',
       type: 'symbol',
-      source: 'entities-source',
+      source: 'aviation-source',
       maxzoom: 4.5,
       filter: [
         'all',
-        ['==', ['get', 'layer'], 'aviation'],
         ['!=', ['get', 'aircraftRole'], 'MIL'],
         ['!=', ['get', 'aircraftRole'], 'DRONE'],
       ],
@@ -598,11 +598,10 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     map.addLayer({
       id: 'entities-aviation-dense',
       type: 'symbol',
-      source: 'entities-source',
+      source: 'aviation-source',
       minzoom: 4.5,
       filter: [
         'all',
-        ['==', ['get', 'layer'], 'aviation'],
         ['!=', ['get', 'aircraftRole'], 'MIL'],
         ['!=', ['get', 'aircraftRole'], 'DRONE'],
       ],
@@ -626,11 +625,11 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     map.addLayer({
       id: 'entities-aviation-priority',
       type: 'symbol',
-      source: 'entities-source',
+      source: 'aviation-source',
       filter: [
-        'all',
-        ['==', ['get', 'layer'], 'aviation'],
-        ['any', ['==', ['get', 'aircraftRole'], 'MIL'], ['==', ['get', 'aircraftRole'], 'DRONE']],
+        'any',
+        ['==', ['get', 'aircraftRole'], 'MIL'],
+        ['==', ['get', 'aircraftRole'], 'DRONE'],
       ],
       layout: {
         'icon-image': [
@@ -787,6 +786,28 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     });
   }
 
+  if (map.getStyle()?.glyphs && !map.getLayer('aviation-labels')) {
+    map.addLayer({
+      id: 'aviation-labels',
+      type: 'symbol',
+      source: 'aviation-source',
+      minzoom: 5.5,
+      layout: {
+        'text-field': ['get', 'callsign'],
+        'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+        'text-size': 9.5,
+        'text-offset': [0, 1.4],
+        'text-anchor': 'top',
+        'text-optional': true,
+      },
+      paint: {
+        'text-color': '#9CC2DC',
+        'text-halo-color': '#05080D',
+        'text-halo-width': 1.2,
+      },
+    });
+  }
+
   // Selected entity targeting reticle
   if (!map.getLayer('selected-ring-outer')) {
     map.addLayer({
@@ -842,44 +863,63 @@ export function MapViewport() {
     return entitiesByLayer;
   }, [entitiesByLayer, playbackIndex, snapshots]);
 
-  const visibleMovingEntities = useMemo(() => {
+  const visibleAviation = useMemo(() => {
+    if (!layers.aviation) return [];
     const out: TrackedEntity[] = [];
-    const movingOrder: LayerId[] = ['aviation', 'satellites', 'maritime'];
-    for (const lid of movingOrder) {
-      if (!layers[lid]) continue;
-      for (const e of activeEntitiesByLayer[lid] ?? []) {
-        if (!filters.statuses[e.status]) continue;
-        if (lid === 'aviation') {
-          if (e.altitude * 3.28084 < filters.minAviationAltFt) continue;
-          const role = e.metadata.aircraftRole as string | undefined;
-          const kind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
-          if (filters.aviationFilter === 'FLIGHT' && (role !== 'CIVIL' || kind !== 'FLIGHT')) {
-            continue;
-          }
-          if (filters.aviationFilter === 'PLANE' && (role !== 'CIVIL' || kind !== 'PLANE')) {
-            continue;
-          }
-          if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
-          if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
-        }
-        if (
-          lid === 'satellites' &&
-          !matchesSatelliteFilter(e, filters.satelliteOriginFilter)
-        ) {
-          continue;
-        }
-        out.push(e);
+    for (const e of activeEntitiesByLayer.aviation ?? []) {
+      if (!filters.statuses[e.status]) continue;
+      if (e.altitude * 3.28084 < filters.minAviationAltFt) continue;
+      const role = e.metadata.aircraftRole as string | undefined;
+      const kind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+      if (filters.aviationFilter === 'FLIGHT' && (role !== 'CIVIL' || kind !== 'FLIGHT')) {
+        continue;
       }
+      if (filters.aviationFilter === 'PLANE' && (role !== 'CIVIL' || kind !== 'PLANE')) {
+        continue;
+      }
+      if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
+      if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
+      out.push(e);
     }
     return out;
   }, [
-    activeEntitiesByLayer,
+    activeEntitiesByLayer.aviation,
     filters.aviationFilter,
     filters.minAviationAltFt,
+    filters.statuses,
+    layers.aviation,
+  ]);
+
+  const visibleSatellites = useMemo(() => {
+    if (!layers.satellites) return [];
+    const out: TrackedEntity[] = [];
+    for (const e of activeEntitiesByLayer.satellites ?? []) {
+      if (!filters.statuses[e.status]) continue;
+      if (!matchesSatelliteFilter(e, filters.satelliteOriginFilter)) continue;
+      out.push(e);
+    }
+    return out;
+  }, [
+    activeEntitiesByLayer.satellites,
     filters.satelliteOriginFilter,
     filters.statuses,
-    layers,
+    layers.satellites,
   ]);
+
+  const visibleMaritime = useMemo(() => {
+    if (!layers.maritime) return [];
+    const out: TrackedEntity[] = [];
+    for (const e of activeEntitiesByLayer.maritime ?? []) {
+      if (!filters.statuses[e.status]) continue;
+      out.push(e);
+    }
+    return out;
+  }, [activeEntitiesByLayer.maritime, filters.statuses, layers.maritime]);
+
+  const visibleMovingEntities = useMemo(
+    () => [...visibleAviation, ...visibleSatellites, ...visibleMaritime],
+    [visibleAviation, visibleSatellites, visibleMaritime]
+  );
 
   const visibleStaticEntities = useMemo(() => {
     const out: TrackedEntity[] = [];
@@ -1163,19 +1203,10 @@ export function MapViewport() {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
-    const aircraft: TrackedEntity[] = [];
-    const satellites: TrackedEntity[] = [];
-    if (show3D) {
-      for (const e of visibleMovingEntities) {
-        if (e.layer === 'aviation') aircraft.push(e);
-        else if (e.layer === 'satellites') satellites.push(e);
-      }
-    }
-
     blueprint3dRef.current?.updateData({
       enabled: show3D,
-      aircraft,
-      satellites,
+      aircraft: show3D ? visibleAviation : [],
+      satellites: show3D ? visibleSatellites : [],
       selectedId: selectedEntityId,
     });
 
@@ -1234,7 +1265,8 @@ export function MapViewport() {
   }, [
     show3D,
     visibleStaticEntities,
-    visibleMovingEntities,
+    visibleAviation,
+    visibleSatellites,
     selectedEntityId,
     styleReadyTick,
   ]);
@@ -1542,13 +1574,43 @@ export function MapViewport() {
     if (ringSrc) ringSrc.setData({ type: 'FeatureCollection', features: ringFeatures });
   }, [rangeRings, watchZones, selectedSatForRing, styleReadyTick]);
 
-  // 1. Sync main entities-source ONLY when entity positions/filters change (never on target click/selection!)
+  // 1a. Sync aviation-source independently so satellite/maritime ticks never re-tile 10k aircraft
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const features = new Array<GeoJSON.Feature>(visibleAviation.length);
+    for (let i = 0; i < visibleAviation.length; i++) {
+      const e = visibleAviation[i];
+      const role = e.metadata.aircraftRole as string | undefined;
+      const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+      features[i] = {
+        type: 'Feature',
+        properties: {
+          id: e.id,
+          layer: 'aviation',
+          callsign: e.callsign,
+          classification: e.classification,
+          aircraftRole: role ?? 'CIVIL',
+          aviationKind,
+          severity: e.severity,
+          heading: e.heading,
+        },
+        geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+      };
+    }
+
+    const src = map.getSource('aviation-source') as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData({ type: 'FeatureCollection', features });
+  }, [visibleAviation, styleReadyTick]);
+
+  // 1b. Sync satellites, maritime & static entities-source cleanly (~1k points max)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
     const entityFeatures = new Array<GeoJSON.Feature>(
-      visibleStaticEntities.length + visibleMovingEntities.length
+      visibleStaticEntities.length + visibleSatellites.length + visibleMaritime.length
     );
     let writeIdx = 0;
 
@@ -1569,21 +1631,33 @@ export function MapViewport() {
       };
     }
 
-    for (let i = 0; i < visibleMovingEntities.length; i++) {
-      const e = visibleMovingEntities[i];
-      const role = e.metadata.aircraftRole as string | undefined;
-      const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+    for (let i = 0; i < visibleSatellites.length; i++) {
+      const e = visibleSatellites[i];
       const originCode = (e.metadata.originCode as string | undefined) ?? 'OTHER';
       entityFeatures[writeIdx++] = {
         type: 'Feature',
         properties: {
           id: e.id,
-          layer: e.layer,
+          layer: 'satellites',
           callsign: e.callsign,
           classification: e.classification,
-          aircraftRole: role ?? 'CIVIL',
-          aviationKind,
           originCode,
+          severity: e.severity,
+          heading: e.heading,
+        },
+        geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+      };
+    }
+
+    for (let i = 0; i < visibleMaritime.length; i++) {
+      const e = visibleMaritime[i];
+      entityFeatures[writeIdx++] = {
+        type: 'Feature',
+        properties: {
+          id: e.id,
+          layer: 'maritime',
+          callsign: e.callsign,
+          classification: e.classification,
           severity: e.severity,
           heading: e.heading,
         },
@@ -1594,7 +1668,7 @@ export function MapViewport() {
     entityFeatures.length = writeIdx;
     const src = map.getSource('entities-source') as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData({ type: 'FeatureCollection', features: entityFeatures });
-  }, [visibleMovingEntities, visibleStaticEntities, styleReadyTick]);
+  }, [visibleSatellites, visibleMaritime, visibleStaticEntities, styleReadyTick]);
 
   // 2. Sync trails, orbital ground tracks & velocity vectors independently from 15k point updates
   useEffect(() => {
@@ -1798,7 +1872,7 @@ export function MapViewport() {
       return;
     }
 
-    const ac = visibleMovingEntities.find((e) => e.id === selectedFlightRoute.entityId);
+    const ac = visibleAviation.find((e) => e.id === selectedFlightRoute.entityId);
     const features: GeoJSON.Feature[] = [];
     const { origin, dest } = selectedFlightRoute;
 
@@ -1854,7 +1928,7 @@ export function MapViewport() {
     }
 
     src.setData({ type: 'FeatureCollection', features });
-  }, [selectedEntityId, selectedFlightRoute, visibleMovingEntities, styleReadyTick]);
+  }, [selectedEntityId, selectedFlightRoute, visibleAviation, styleReadyTick]);
 
   return (
     <div

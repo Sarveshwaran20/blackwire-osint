@@ -51,20 +51,24 @@ export const TopCommandBar = memo(function TopCommandBar() {
   const setSourcesModalOpen = useOsintStore((s) => s.setSourcesModalOpen);
   const playbackIndex = useOsintStore((s) => s.playbackIndex);
 
-  const { activeCount, alertCount, modeBadge } = useMemo(() => {
+  const activeCount = useMemo(() => {
     let count = 0;
     (Object.keys(layerCounts) as Array<keyof typeof layerCounts>).forEach((k) => {
       if (layers[k]) count += layerCounts[k];
     });
+    return count;
+  }, [layerCounts, layers]);
 
-    const alerts = events.filter((e) => e.severity === 'CRIT' || e.severity === 'ELEV').length;
+  const alertCount = useMemo(
+    () => events.filter((e) => e.severity === 'CRIT' || e.severity === 'ELEV').length,
+    [events]
+  );
+
+  const modeBadge = useMemo<'LIVE' | 'HYBRID' | 'SIM'>(() => {
     const statuses = Object.values(feedHealth).map((f) => f.status);
     const liveCount = statuses.filter((s) => s === 'LIVE').length;
-    const badge: 'LIVE' | 'HYBRID' | 'SIM' =
-      liveCount === statuses.length ? 'LIVE' : liveCount > 0 ? 'HYBRID' : 'SIM';
-
-    return { activeCount: count, alertCount: alerts, modeBadge: badge };
-  }, [events, feedHealth, layerCounts, layers]);
+    return liveCount === statuses.length ? 'LIVE' : liveCount > 0 ? 'HYBRID' : 'SIM';
+  }, [feedHealth]);
 
   if (!hudVisible) {
     return (
