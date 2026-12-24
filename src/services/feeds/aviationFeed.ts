@@ -6,6 +6,16 @@ import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './type
 export type AircraftRole = 'CIVIL' | 'MIL' | 'DRONE';
 export type AviationKind = 'FLIGHT' | 'PLANE';
 
+export function decodeEmergencySquawk(
+  squawk?: string | null
+): { code: '7700' | '7600' | '7500'; label: string } | null {
+  const sq = (squawk ?? '').trim();
+  if (sq === '7700') return { code: '7700', label: 'GENERAL EMERGENCY' };
+  if (sq === '7600') return { code: '7600', label: 'RADIO FAILURE (NORDO)' };
+  if (sq === '7500') return { code: '7500', label: 'UNLAWFUL INTERFERENCE' };
+  return null;
+}
+
 const OPENSKY_PROXY_URL = '/api/opensky/states/all?extended=1';
 const OPENSKY_AUTH_URL =
   '/api/opensky-auth/auth/realms/opensky-network/protocol/openid-connect/token';
@@ -499,13 +509,14 @@ function mergeIntoLivePool(params: {
     const openSkyCategory = typeof s[17] === 'number' ? s[17] : null;
     const role = classifyAircraftRole({ hex, callsign, openSkyCategory });
     const aviationKind = classifyAviationKind({ callsign, openSkyCategory });
+    const emg = decodeEmergencySquawk(s[14]);
 
     const classification: EntityClassification =
       role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
 
     const back = (heading + 180) % 360;
     const trail =
-      role !== 'CIVIL'
+      role !== 'CIVIL' || emg
         ? [
             destinationPoint(lat, lon, back, 70),
             destinationPoint(lat, lon, back, 35),
@@ -519,8 +530,8 @@ function mergeIntoLivePool(params: {
       callsign,
       subtitle: `${s[2] || 'Global'} · ${role === 'DRONE' ? 'UAV / DRONE' : role === 'MIL' ? 'MILITARY' : 'OpenSky ADS-B'}`,
       classification,
-      severity: role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
-      status: role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
+      severity: emg ? 'CRIT' : role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
+      status: emg ? 'CRITICAL' : role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
       lat,
       lon,
       altitude: altM,
@@ -544,6 +555,8 @@ function mergeIntoLivePool(params: {
         baroAltitudeM: altM,
         verticalRateMs: s[11] ?? 0,
         squawk: s[14] ?? 'N/A',
+        emergencySquawk: emg?.code,
+        emergencyLabel: emg?.label,
         provider: 'OpenSky Network',
       },
     });
@@ -591,10 +604,13 @@ function mergeIntoLivePool(params: {
       const speedKts = ac.gs !== undefined ? Math.round(ac.gs) : existing?.speed ?? 380;
       const heading = ac.track !== undefined ? Math.round(ac.track) : existing?.heading ?? 0;
 
+      const squawk = ac.squawk ?? (existing?.metadata.squawk as string | undefined) ?? 'N/A';
+      const emg = decodeEmergencySquawk(squawk);
+
       const back = (heading + 180) % 360;
       const trail =
         existing?.trail ??
-        (role !== 'CIVIL'
+        (role !== 'CIVIL' || emg
           ? [
               destinationPoint(ac.lat, ac.lon, back, 75),
               destinationPoint(ac.lat, ac.lon, back, 38),
@@ -621,8 +637,8 @@ function mergeIntoLivePool(params: {
         callsign,
         subtitle: typeLabel || existing?.subtitle || `${role} · ${batch.provider}`,
         classification,
-        severity: role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
-        status: role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
+        severity: emg ? 'CRIT' : role === 'DRONE' ? 'CRIT' : role === 'MIL' ? 'ELEV' : 'INFO',
+        status: emg ? 'CRITICAL' : role === 'CIVIL' ? 'ACTIVE' : 'ELEVATED',
         lat: ac.lat,
         lon: ac.lon,
         altitude: altM,
@@ -647,7 +663,9 @@ function mergeIntoLivePool(params: {
           aircraftRole: role,
           aviationKind,
           adsbCategory: ac.category ?? undefined,
-          squawk: ac.squawk ?? existing?.metadata.squawk ?? 'N/A',
+          squawk,
+          emergencySquawk: emg?.code,
+          emergencyLabel: emg?.label,
           baroAltitudeM: altM,
           velocityKts: speedKts,
           provider,

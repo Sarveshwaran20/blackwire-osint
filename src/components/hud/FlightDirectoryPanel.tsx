@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Anchor, Plane, Satellite, Search, X } from 'lucide-react';
+import { AlertTriangle, Anchor, Plane, Satellite, Search, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   SATELLITE_PRESET_CATALOG,
@@ -143,6 +143,11 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
     }
     return { ALL: total, FLIGHT: flight, PLANE: plane, MIL: mil, DRONE: drone };
   }, [aviationEntities, domain, minAltFt]);
+
+  const emergencySquawks = useMemo(() => {
+    if (domain !== 'AIR') return EMPTY_LIST;
+    return aviationEntities.filter((e) => Boolean(e.metadata.emergencySquawk));
+  }, [aviationEntities, domain]);
 
   const seaCounts = useMemo(() => {
     if (domain !== 'SEA') return { ALL: 0, CARGO: 0, TANKER: 0, MIL: 0 };
@@ -383,6 +388,40 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
       </div>
 
       {/* Domain-Specific Category Filter Pills */}
+      {domain === 'AIR' && emergencySquawks.length > 0 && (
+        <div className="border border-[#FF3B5C]/50 bg-[#FF3B5C]/10 rounded-[2px] p-1.5 space-y-1">
+          <div className="flex items-center justify-between font-mono-tac text-[8.5px] text-[#FF3B5C] font-semibold">
+            <span className="flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3 animate-pulse" />
+              <span>LIVE EMERGENCY SQUAWK ({emergencySquawks.length})</span>
+            </span>
+            <span>7500 / 7600 / 7700</span>
+          </div>
+          <div className="space-y-0.5 max-h-24 overflow-y-auto">
+            {emergencySquawks.slice(0, 5).map((ac) => (
+              <button
+                key={ac.id}
+                type="button"
+                onClick={() => {
+                  if (!layers.aviation) setLayer('aviation', true);
+                  flyTo(ac.lat, ac.lon, 6.8, show3D ? 58 : 24, show3D ? -18 : 0);
+                  selectEntity(ac.id);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-1.5 py-0.5 rounded-[2px] bg-[#06090D]/80 hover:bg-[#FF3B5C]/20 font-mono-tac text-[9px] text-left transition-colors"
+              >
+                <span className="text-[#E6EEF8] font-semibold truncate">
+                  {ac.callsign}{' '}
+                  <span className="text-[#FF3B5C]">[{String(ac.metadata.emergencySquawk)}]</span>
+                </span>
+                <span className="text-[#8FA1B5] tabular-nums shrink-0">
+                  {formatFlightLevel(ac.altitude)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {domain === 'AIR' && (
         <div className="grid grid-cols-5 gap-1">
           {AIR_ROLE_OPTIONS.map((opt) => {

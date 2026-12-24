@@ -25,6 +25,23 @@ export type SatelliteOriginFilter = string;
 
 export type OpMode = 'ALL' | 'AIRSPACE' | 'MARITIME' | 'CYBER';
 
+export interface ActiveFlightRouteAirport {
+  icao: string;
+  iata?: string;
+  airport: string;
+  countryCode?: string;
+  lat: number;
+  lon: number;
+}
+
+export interface ActiveFlightRoute {
+  entityId: string;
+  callsign: string;
+  routeCode: string;
+  origin?: ActiveFlightRouteAirport;
+  dest?: ActiveFlightRouteAirport;
+}
+
 export interface FilterState {
   minAviationAltFt: number;
   aviationFilter: AviationRoleFilter;
@@ -161,6 +178,8 @@ interface OsintStore {
   removeReconEntity: (id: string) => void;
   selectedEntityId: string | null;
   selectEntity: (id: string | null) => void;
+  selectedFlightRoute: ActiveFlightRoute | null;
+  setSelectedFlightRoute: (route: ActiveFlightRoute | null) => void;
   followEntityId: string | null;
   setFollowEntityId: (id: string | null) => void;
 
@@ -490,10 +509,14 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
   selectEntity: (id) =>
     set((s) => ({
       selectedEntityId: id,
+      selectedFlightRoute:
+        id && s.selectedFlightRoute?.entityId === id ? s.selectedFlightRoute : null,
       rightDrawerOpen: id ? true : s.rightDrawerOpen,
       activeDrawerTab: id ? 'inspector' : s.activeDrawerTab,
       followEntityId: id === null ? null : s.followEntityId === id ? id : null,
     })),
+  selectedFlightRoute: null,
+  setSelectedFlightRoute: (route) => set({ selectedFlightRoute: route }),
   followEntityId: null,
   setFollowEntityId: (id) => set({ followEntityId: id }),
 

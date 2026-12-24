@@ -120,6 +120,13 @@ export function useFeedEngine() {
       const st = useOsintStore.getState();
       if (st.playbackIndex !== null) return;
       st.setLayerEntities('aviation', avRes.items);
+      st.setEvents(
+        buildOsintTickerEvents(
+          st.entitiesByLayer.cyber,
+          st.entitiesByLayer.seismic,
+          avRes.items
+        )
+      );
       st.updateFeedHealth('aviation', {
         status: avRes.source,
         latencyMs: avRes.latencyMs,
@@ -149,7 +156,8 @@ export function useFeedEngine() {
       const current = useOsintStore.getState();
       const eventsNeedUpdate =
         current.entitiesByLayer.cyber !== osintRes.items ||
-        current.entitiesByLayer.seismic !== seisRes.items;
+        current.entitiesByLayer.seismic !== seisRes.items ||
+        current.entitiesByLayer.aviation !== avRes.items;
       if (current.entitiesByLayer.seismic !== seisRes.items) {
         current.setLayerEntities('seismic', seisRes.items);
       }
@@ -169,7 +177,9 @@ export function useFeedEngine() {
         current.setLayerEntities('cameras', camRes.items);
       }
       if (eventsNeedUpdate) {
-        current.setEvents(buildOsintTickerEvents(osintRes.items, seisRes.items));
+        current.setEvents(
+          buildOsintTickerEvents(osintRes.items, seisRes.items, avRes.items)
+        );
       }
 
       const now = Date.now();

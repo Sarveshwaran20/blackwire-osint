@@ -180,8 +180,30 @@ interface FeodoC2Entry {
 
 export function buildOsintTickerEvents(
   cyberEntities: TrackedEntity[],
-  seismicEntities: TrackedEntity[]
+  seismicEntities: TrackedEntity[],
+  aviationEntities: TrackedEntity[] = []
 ): OsintEvent[] {
+  const squawkEvents: OsintEvent[] = [];
+  for (let i = 0; i < aviationEntities.length; i++) {
+    const a = aviationEntities[i];
+    const sq = a.metadata.emergencySquawk as string | undefined;
+    if (!sq) continue;
+    const label = String(a.metadata.emergencyLabel ?? 'TRANSPONDER ALERT');
+    const altFt = Math.round(a.altitude * 3.28084).toLocaleString();
+    squawkEvents.push({
+      id: `ev-sq-${a.id}-${sq}`,
+      title: `SQUAWK ${sq}: ${a.callsign} — ${label}`,
+      summary: `${a.subtitle} · ${altFt} ft · ${Math.round(a.speed)} kts`,
+      category: 'AEROSPACE',
+      severity: 'CRIT',
+      lat: a.lat,
+      lon: a.lon,
+      timestamp: a.timestamp,
+      source: String(a.metadata.provider ?? 'ADS-B'),
+      entityId: a.id,
+    });
+  }
+
   const cyberEvents: OsintEvent[] = cyberEntities.map((c) => ({
     id: `ev-${c.id}`,
     title: String(c.metadata.title ?? c.callsign),
@@ -213,7 +235,9 @@ export function buildOsintTickerEvents(
       entityId: s.id,
     }));
 
-  return [...cyberEvents, ...seismicEvents].sort((a, b) => b.timestamp - a.timestamp);
+  return [...squawkEvents, ...cyberEvents, ...seismicEvents].sort(
+    (a, b) => b.timestamp - a.timestamp
+  );
 }
 
 export const osintEventsFeedAdapter: FeedAdapter<TrackedEntity> = {

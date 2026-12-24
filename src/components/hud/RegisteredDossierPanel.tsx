@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Anchor, ExternalLink, FileCheck2, Plane, Satellite } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Anchor, ExternalLink, FileCheck2, Navigation, Plane, Satellite } from 'lucide-react';
 import {
   type AircraftRegistryRecord,
   type SatelliteRegistryRecord,
@@ -9,6 +9,7 @@ import {
 } from '../../services/registryService';
 import { useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
+import { haversineDistanceKm } from '../../utils/geo';
 
 interface Props {
   entity: TrackedEntity;
@@ -17,6 +18,7 @@ interface Props {
 export function RegisteredDossierPanel({ entity }: Props) {
   const flyTo = useOsintStore((s) => s.flyTo);
   const show3D = useOsintStore((s) => s.show3D);
+  const setSelectedFlightRoute = useOsintStore((s) => s.setSelectedFlightRoute);
 
   const [aircraftReg, setAircraftReg] = useState<AircraftRegistryRecord | null>(null);
   const [satReg, setSatReg] = useState<SatelliteRegistryRecord | null>(null);
@@ -37,6 +39,7 @@ export function RegisteredDossierPanel({ entity }: Props) {
     let active = true;
     setAircraftReg(null);
     setSatReg(null);
+    setSelectedFlightRoute(null);
 
     if (entity.layer === 'aviation' && icao24) {
       setLoading(true);
@@ -44,6 +47,39 @@ export function RegisteredDossierPanel({ entity }: Props) {
         if (!active) return;
         setAircraftReg(rec);
         setLoading(false);
+        if (
+          rec?.routeCode &&
+          ((rec.originAirport?.lat !== undefined && rec.originAirport?.lon !== undefined) ||
+            (rec.destAirport?.lat !== undefined && rec.destAirport?.lon !== undefined))
+        ) {
+          setSelectedFlightRoute({
+            entityId: entity.id,
+            callsign: entity.callsign,
+            routeCode: rec.routeCode,
+            origin:
+              rec.originAirport?.lat !== undefined && rec.originAirport?.lon !== undefined
+                ? {
+                    icao: rec.originAirport.icao,
+                    iata: rec.originAirport.iata,
+                    airport: rec.originAirport.airport,
+                    countryCode: rec.originAirport.countryCode,
+                    lat: rec.originAirport.lat,
+                    lon: rec.originAirport.lon,
+                  }
+                : undefined,
+            dest:
+              rec.destAirport?.lat !== undefined && rec.destAirport?.lon !== undefined
+                ? {
+                    icao: rec.destAirport.icao,
+                    iata: rec.destAirport.iata,
+                    airport: rec.destAirport.airport,
+                    countryCode: rec.destAirport.countryCode,
+                    lat: rec.destAirport.lat,
+                    lon: rec.destAirport.lon,
+                  }
+                : undefined,
+          });
+        }
       });
     } else if (entity.layer === 'satellites' && noradId) {
       setLoading(true);
@@ -59,7 +95,47 @@ export function RegisteredDossierPanel({ entity }: Props) {
     return () => {
       active = false;
     };
-  }, [entity.id, entity.layer, entity.callsign, icao24, noradId, tleLine1]);
+  }, [
+    entity.id,
+    entity.layer,
+    entity.callsign,
+    icao24,
+    noradId,
+    setSelectedFlightRoute,
+    tleLine1,
+  ]);
+
+  const routeMetrics = useMemo(() => {
+    if (entity.layer !== 'aviation' || !aircraftReg?.routeCode) return null;
+    const orig = aircraftReg.originAirport;
+    const dest = aircraftReg.destAirport;
+    if (
+      orig?.lat === undefined ||
+      orig?.lon === undefined ||
+      dest?.lat === undefined ||
+      dest?.lon === undefined
+    ) {
+      return null;
+    }
+    const totalKm = Math.max(1, haversineDistanceKm(orig.lat, orig.lon, dest.lat, dest.lon));
+    const flownKm = haversineDistanceKm(orig.lat, orig.lon, entity.lat, entity.lon);
+    const remKm = haversineDistanceKm(entity.lat, entity.lon, dest.lat, dest.lon);
+    const pct = Math.max(0, Math.min(100, Math.round((flownKm / (flownKm + remKm || 1)) * 100)));
+    const etaHrs = entity.speed > 50 ? (remKm * 0.539957) / entity.speed : null;
+    return {
+      totalKm: Math.round(totalKm),
+      flownKm: Math.round(flownKm),
+      remKm: Math.round(remKm),
+      pct,
+      etaText:
+        etaHrs !== null
+          ? `${Math.floor(etaHrs)}h ${String(Math.round((etaHrs % 1) * 60)).padStart(2, '0')}m`
+          : null,
+      midLat: (orig.lat + dest.lat) / 2,
+      midLon: (orig.lon + dest.lon) / 2,
+      fitZoom: totalKm > 6000 ? 2.1 : totalKm > 2500 ? 3.1 : totalKm > 900 ? 4.2 : 5.3,
+    };
+  }, [aircraftReg, entity.lat, entity.layer, entity.lon, entity.speed]);
 
   if (
     entity.layer !== 'aviation' &&
@@ -292,10 +368,48 @@ export function RegisteredDossierPanel({ entity }: Props) {
           )}
           {aircraftReg?.routeCode && (
             <div className="pt-1 border-t border-[#18212C]/80 space-y-1">
-              <div className="flex justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[#64768A]">FILED ROUTE</span>
-                <span className="text-[#38BDF8] font-semibold">{aircraftReg.routeCode}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className="text-[#38BDF8] font-semibold">{aircraftReg.routeCode}</span>
+                  {routeMetrics && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        flyTo(
+                          routeMetrics.midLat,
+                          routeMetrics.midLon,
+                          routeMetrics.fitZoom,
+                          show3D ? 36 : 0,
+                          0
+                        )
+                      }
+                      title="Frame departure-to-arrival great-circle corridor on map"
+                      className="px-1 py-0.5 rounded-[2px] border border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#00E5FF] hover:bg-[#00E5FF]/20 flex items-center gap-0.5 text-[7.5px]"
+                    >
+                      <Navigation className="w-2.5 h-2.5" />
+                      <span>FIT CORRIDOR</span>
+                    </button>
+                  )}
+                </span>
               </div>
+              {routeMetrics && (
+                <div className="space-y-1 py-0.5">
+                  <div className="w-full h-1 bg-[#18212C] rounded-[1px] overflow-hidden">
+                    <div
+                      className="h-full bg-[#00E5FF]"
+                      style={{ width: `${routeMetrics.pct}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[8px] text-[#8FA1B5] tabular-nums">
+                    <span>FLOWN {routeMetrics.flownKm.toLocaleString()} km ({routeMetrics.pct}%)</span>
+                    <span>
+                      REM {routeMetrics.remKm.toLocaleString()} km
+                      {routeMetrics.etaText ? ` · ~${routeMetrics.etaText}` : ''}
+                    </span>
+                  </div>
+                </div>
+              )}
               {aircraftReg.originAirport && (
                 <button
                   type="button"

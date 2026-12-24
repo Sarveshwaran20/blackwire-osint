@@ -406,6 +406,12 @@ export const RightInspectorDrawer = memo(function RightInspectorDrawer() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 font-mono-tac text-[9px]">
+                    {selectedEntity.layer === 'aviation' && Boolean(selectedEntity.metadata.emergencySquawk) && (
+                      <span className="px-1.5 py-0.5 rounded-[2px] border border-[#FF3B5C]/70 bg-[#FF3B5C]/15 text-[#FF3B5C] font-semibold animate-pulse">
+                        SQUAWK {String(selectedEntity.metadata.emergencySquawk)} ·{' '}
+                        {String(selectedEntity.metadata.emergencyLabel ?? 'EMERGENCY')}
+                      </span>
+                    )}
                     {selectedEntity.layer === 'aviation' && (
                       <span
                         className={`px-1.5 py-0.5 rounded-[2px] border bg-[#06090D] ${

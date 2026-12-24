@@ -135,6 +135,7 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
   addSourceIfMissing('measure-source');
   addSourceIfMissing('trails-source');
   addSourceIfMissing('arcs-source');
+  addSourceIfMissing('flight-route-source');
   addSourceIfMissing('vectors-source');
   addSourceIfMissing('seismic-source');
   addSourceIfMissing('telemetry-3d-source');
@@ -374,6 +375,72 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
         'line-width': 1.6,
         'line-opacity': 0.72,
         'line-dasharray': [2, 2],
+      },
+    });
+  }
+
+  if (!map.getLayer('flight-route-flown')) {
+    map.addLayer({
+      id: 'flight-route-flown',
+      type: 'line',
+      source: 'flight-route-source',
+      filter: ['==', ['get', 'leg'], 'flown'],
+      paint: {
+        'line-color': '#00E5FF',
+        'line-width': 2.2,
+        'line-opacity': 0.88,
+      },
+    });
+  }
+
+  if (!map.getLayer('flight-route-remaining')) {
+    map.addLayer({
+      id: 'flight-route-remaining',
+      type: 'line',
+      source: 'flight-route-source',
+      filter: ['==', ['get', 'leg'], 'remaining'],
+      paint: {
+        'line-color': '#38BDF8',
+        'line-width': 1.6,
+        'line-opacity': 0.7,
+        'line-dasharray': [4, 3],
+      },
+    });
+  }
+
+  if (!map.getLayer('flight-route-airports')) {
+    map.addLayer({
+      id: 'flight-route-airports',
+      type: 'circle',
+      source: 'flight-route-source',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 4.5,
+        'circle-color': ['coalesce', ['get', 'color'], '#00E5FF'],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#05080D',
+      },
+    });
+  }
+
+  if (!map.getLayer('flight-route-labels')) {
+    map.addLayer({
+      id: 'flight-route-labels',
+      type: 'symbol',
+      source: 'flight-route-source',
+      filter: ['==', ['geometry-type'], 'Point'],
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+        'text-size': 10,
+        'text-offset': [0, 1.3],
+        'text-anchor': 'top',
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': ['coalesce', ['get', 'color'], '#E6EEF8'],
+        'text-halo-color': '#05080D',
+        'text-halo-width': 1.4,
       },
     });
   }
@@ -758,6 +825,7 @@ export function MapViewport() {
   const snapshots = useOsintStore((s) => s.snapshots);
   const playbackIndex = useOsintStore((s) => s.playbackIndex);
   const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
+  const selectedFlightRoute = useOsintStore((s) => s.selectedFlightRoute);
   const followEntityId = useOsintStore((s) => s.followEntityId);
   const rangeRings = useOsintStore((s) => s.rangeRings);
   const watchZones = useOsintStore((s) => s.watchZones);
@@ -1717,6 +1785,76 @@ export function MapViewport() {
     visibleCameras,
     styleReadyTick,
   ]);
+
+  // 4. Sync active registered flight route corridor (DEP -> live aircraft -> ARR)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    const src = map.getSource('flight-route-source') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+
+    if (!selectedFlightRoute || selectedFlightRoute.entityId !== selectedEntityId) {
+      src.setData(EMPTY_FC);
+      return;
+    }
+
+    const ac = visibleMovingEntities.find((e) => e.id === selectedFlightRoute.entityId);
+    const features: GeoJSON.Feature[] = [];
+    const { origin, dest } = selectedFlightRoute;
+
+    if (origin) {
+      features.push({
+        type: 'Feature',
+        properties: {
+          label: `DEP ${origin.iata ?? origin.icao}`,
+          color: '#38BDF8',
+        },
+        geometry: { type: 'Point', coordinates: [origin.lon, origin.lat] },
+      });
+      if (ac) {
+        const segs = generateGreatCircleArc(origin.lon, origin.lat, ac.lon, ac.lat, 28);
+        for (const seg of segs) {
+          features.push({
+            type: 'Feature',
+            properties: { leg: 'flown' },
+            geometry: { type: 'LineString', coordinates: seg },
+          });
+        }
+      }
+    }
+
+    if (dest) {
+      features.push({
+        type: 'Feature',
+        properties: {
+          label: `ARR ${dest.iata ?? dest.icao}`,
+          color: '#00D084',
+        },
+        geometry: { type: 'Point', coordinates: [dest.lon, dest.lat] },
+      });
+      if (ac) {
+        const segs = generateGreatCircleArc(ac.lon, ac.lat, dest.lon, dest.lat, 28);
+        for (const seg of segs) {
+          features.push({
+            type: 'Feature',
+            properties: { leg: 'remaining' },
+            geometry: { type: 'LineString', coordinates: seg },
+          });
+        }
+      } else if (origin) {
+        const segs = generateGreatCircleArc(origin.lon, origin.lat, dest.lon, dest.lat, 36);
+        for (const seg of segs) {
+          features.push({
+            type: 'Feature',
+            properties: { leg: 'remaining' },
+            geometry: { type: 'LineString', coordinates: seg },
+          });
+        }
+      }
+    }
+
+    src.setData({ type: 'FeatureCollection', features });
+  }, [selectedEntityId, selectedFlightRoute, visibleMovingEntities, styleReadyTick]);
 
   return (
     <div
