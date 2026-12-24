@@ -5,6 +5,198 @@ import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './type
 
 export type SatelliteOriginCode = 'US' | 'CN' | 'EU' | 'RU' | 'IN' | 'JP' | 'OTHER';
 
+export interface SatellitePresetOption {
+  id: string;
+  label: string;
+  group: 'COUNTRY' | 'COMPANY';
+  queries: string[];
+  originCode?: SatelliteOriginCode;
+  matchNameRe?: RegExp;
+  matchMakerRe?: RegExp;
+}
+
+export const SATELLITE_PRESET_CATALOG: ReadonlyArray<SatellitePresetOption> = [
+  // Major Spacefaring Countries & Agencies
+  {
+    id: 'US',
+    label: 'United States (NASA / NOAA / USSF)',
+    group: 'COUNTRY',
+    originCode: 'US',
+    queries: ['GPS', 'NOAA', 'LANDSAT'],
+  },
+  {
+    id: 'CN',
+    label: 'China (CNSA / BeiDou / CSS)',
+    group: 'COUNTRY',
+    originCode: 'CN',
+    queries: ['BEIDOU', 'CSS', 'FENGYUN'],
+  },
+  {
+    id: 'EU',
+    label: 'Europe (ESA / Galileo / Sentinel)',
+    group: 'COUNTRY',
+    originCode: 'EU',
+    queries: ['GALILEO', 'SENTINEL', 'METOP'],
+  },
+  {
+    id: 'RU',
+    label: 'Russia / CIS (Roscosmos / GLONASS)',
+    group: 'COUNTRY',
+    originCode: 'RU',
+    queries: ['GLONASS', 'METEOR-M', 'COSMOS'],
+  },
+  {
+    id: 'IN',
+    label: 'India (ISRO / Cartosat / GSAT / INSAT)',
+    group: 'COUNTRY',
+    originCode: 'IN',
+    queries: ['CARTOSAT', 'GSAT', 'INSAT'],
+  },
+  {
+    id: 'JP',
+    label: 'Japan (JAXA / Himawari / ALOS)',
+    group: 'COUNTRY',
+    originCode: 'JP',
+    queries: ['HIMAWARI', 'ALOS', 'QZS'],
+  },
+  {
+    id: 'CA',
+    label: 'Canada (CSA / RADARSAT)',
+    group: 'COUNTRY',
+    queries: ['RADARSAT'],
+    matchNameRe: /RADARSAT|CASSIOPE|SCISAT|M3MSAT/i,
+  },
+  {
+    id: 'KR',
+    label: 'South Korea (KARI / KOMPSAT)',
+    group: 'COUNTRY',
+    queries: ['KOMPSAT'],
+    matchNameRe: /KOMPSAT|ARIRANG|KOREASAT/i,
+  },
+  {
+    id: 'FR',
+    label: 'France (CNES / SPOT / Pleiades)',
+    group: 'COUNTRY',
+    queries: ['SPOT'],
+    matchNameRe: /SPOT|PLEIADES|JASON/i,
+  },
+  // Major Commercial Satellite Companies & Operators
+  {
+    id: 'SPACEX',
+    label: 'SpaceX (Starlink)',
+    group: 'COMPANY',
+    queries: ['STARLINK'],
+    matchMakerRe: /SpaceX/i,
+    matchNameRe: /^STARLINK/i,
+  },
+  {
+    id: 'ONEWEB',
+    label: 'Eutelsat OneWeb',
+    group: 'COMPANY',
+    queries: ['ONEWEB'],
+    matchMakerRe: /OneWeb/i,
+    matchNameRe: /^ONEWEB/i,
+  },
+  {
+    id: 'IRIDIUM',
+    label: 'Iridium Communications',
+    group: 'COMPANY',
+    queries: ['IRIDIUM'],
+    matchMakerRe: /Iridium/i,
+    matchNameRe: /^IRIDIUM/i,
+  },
+  {
+    id: 'PLANET',
+    label: 'Planet Labs (Flock / Dove)',
+    group: 'COMPANY',
+    queries: ['FLOCK'],
+    matchMakerRe: /Planet Labs/i,
+    matchNameRe: /FLOCK|SKYSAT|DOVE/i,
+  },
+  {
+    id: 'SPIRE',
+    label: 'Spire Global (Lemur)',
+    group: 'COMPANY',
+    queries: ['LEMUR'],
+    matchMakerRe: /Spire Global/i,
+    matchNameRe: /LEMUR/i,
+  },
+  {
+    id: 'INTELSAT',
+    label: 'Intelsat',
+    group: 'COMPANY',
+    queries: ['INTELSAT'],
+    matchMakerRe: /Intelsat/i,
+    matchNameRe: /INTELSAT/i,
+  },
+  {
+    id: 'INMARSAT',
+    label: 'Viasat / Inmarsat',
+    group: 'COMPANY',
+    queries: ['INMARSAT'],
+    matchMakerRe: /Inmarsat|Viasat/i,
+    matchNameRe: /INMARSAT|VIASAT/i,
+  },
+  {
+    id: 'LOCKHEED',
+    label: 'Lockheed Martin (GPS / GOES / NASA)',
+    group: 'COMPANY',
+    queries: ['GPS', 'GOES'],
+    matchMakerRe: /Lockheed Martin/i,
+  },
+  {
+    id: 'AIRBUS',
+    label: 'Airbus Defence & Space',
+    group: 'COMPANY',
+    queries: ['SENTINEL', 'SPOT', 'ONEWEB'],
+    matchMakerRe: /Airbus/i,
+  },
+  {
+    id: 'ISRO',
+    label: 'ISRO (URSC)',
+    group: 'COMPANY',
+    queries: ['CARTOSAT', 'GSAT', 'INSAT'],
+    matchMakerRe: /ISRO/i,
+  },
+];
+
+const PRESET_BY_ID = new Map(SATELLITE_PRESET_CATALOG.map((p) => [p.id, p]));
+
+export function matchesSatelliteFilter(sat: TrackedEntity, filterId: string): boolean {
+  if (!filterId || filterId === 'ALL') return true;
+  if (filterId === 'OTHER') {
+    return ((sat.metadata.originCode as string | undefined) ?? 'OTHER') === 'OTHER';
+  }
+  if (filterId.startsWith('QUERY:')) {
+    const q = filterId.slice(6).trim().toLowerCase();
+    if (!q) return true;
+    return (
+      sat.callsign.toLowerCase().includes(q) ||
+      sat.subtitle.toLowerCase().includes(q) ||
+      String(sat.metadata.originCountry ?? '').toLowerCase().includes(q) ||
+      String(sat.metadata.manufacturer ?? '').toLowerCase().includes(q) ||
+      String(sat.metadata.operator ?? '').toLowerCase().includes(q) ||
+      String(sat.metadata.noradId ?? '').toLowerCase().includes(q)
+    );
+  }
+
+  const preset = PRESET_BY_ID.get(filterId);
+  if (!preset) {
+    return ((sat.metadata.originCode as string | undefined) ?? 'OTHER') === filterId;
+  }
+
+  const maker = String(sat.metadata.manufacturer ?? '');
+  const op = String(sat.metadata.operator ?? '');
+  if (preset.matchNameRe && preset.matchNameRe.test(sat.callsign)) return true;
+  if (preset.matchMakerRe && (preset.matchMakerRe.test(maker) || preset.matchMakerRe.test(op))) {
+    return true;
+  }
+  if (!preset.matchNameRe && !preset.matchMakerRe && preset.originCode) {
+    return ((sat.metadata.originCode as string | undefined) ?? 'OTHER') === preset.originCode;
+  }
+  return false;
+}
+
 interface TleRecord {
   name: string;
   line1: string;
@@ -24,6 +216,8 @@ const PROXY_TLE_API_BASE = '/api/tle-api';
 const WHERETHEISS_TLE_URL = 'https://api.wheretheiss.at/v1/satellites/25544/tles?format=text';
 
 let activeTles: TleRecord[] = [];
+const fetchedPresetIds = new Set<string>();
+const fetchedSearchTerms = new Set<string>();
 let lastFetchAttempt = 0;
 
 const satrecCache = new Map<string, satellite.SatRec>();
@@ -32,6 +226,8 @@ const orbitPathCache = new Map<string, { computedAt: number; path: Array<[number
 export function resetSatelliteCache() {
   lastFetchAttempt = 0;
   activeTles = [];
+  fetchedPresetIds.clear();
+  fetchedSearchTerms.clear();
   satrecCache.clear();
   orbitPathCache.clear();
 }
@@ -56,14 +252,14 @@ function classifySatellite(name: string): {
     return { category: 'Meteorological EO', classification: 'SCI', footprintKm: 2950 };
   }
   if (
-    /STARLINK|ONEWEB|IRIDIUM|ORBCOMM|GLOBALSTAR|INMARSAT|INTELSAT|GSAT-|SPAINSAT|AETHER/.test(
+    /STARLINK|ONEWEB|IRIDIUM|ORBCOMM|GLOBALSTAR|INMARSAT|INTELSAT|GSAT-|SPAINSAT|AETHER|LEMUR/.test(
       upper
     )
   ) {
-    return { category: 'Comms Constellation', classification: 'INFRA', footprintKm: 2050 };
+    return { category: 'Comms / IoT Constellation', classification: 'INFRA', footprintKm: 2050 };
   }
   if (
-    /SENTINEL|LANDSAT|TERRA|AQUA|HUBBLE|HST|SPOT|RADARSAT|ALOS|CARTOSAT|RESOURCESAT|IRS-|ENVISAT|CXO|FGRST|SDGSAT/.test(
+    /SENTINEL|LANDSAT|TERRA|AQUA|HUBBLE|HST|SPOT|RADARSAT|ALOS|CARTOSAT|RESOURCESAT|IRS-|ENVISAT|CXO|FGRST|SDGSAT|FLOCK|SKYSAT|KOMPSAT|ARIRANG/.test(
       upper
     )
   ) {
@@ -95,8 +291,40 @@ function resolveSatelliteOriginAndMaker(name: string): {
     return {
       originCode: 'US',
       originCountry: 'United States',
-      manufacturer: 'Thales Alenia / Northrop',
-      operator: 'Iridium',
+      manufacturer: 'Thales Alenia / Northrop (Iridium)',
+      operator: 'Iridium Communications',
+    };
+  }
+  if (/^(FLOCK|SKYSAT|DOVE)/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Planet Labs',
+      operator: 'Planet Labs PBC',
+    };
+  }
+  if (/^LEMUR/.test(upper)) {
+    return {
+      originCode: 'US',
+      originCountry: 'United States',
+      manufacturer: 'Spire Global',
+      operator: 'Spire Global',
+    };
+  }
+  if (/^INTELSAT/.test(upper)) {
+    return {
+      originCode: 'OTHER',
+      originCountry: 'Luxembourg / Global',
+      manufacturer: 'Maxar / Northrop (Intelsat)',
+      operator: 'Intelsat',
+    };
+  }
+  if (/^INMARSAT/.test(upper)) {
+    return {
+      originCode: 'EU',
+      originCountry: 'United Kingdom / Global',
+      manufacturer: 'Airbus / Boeing (Inmarsat)',
+      operator: 'Viasat / Inmarsat',
     };
   }
   if (/^(GPS|NAVSTAR)/.test(upper)) {
@@ -158,6 +386,14 @@ function resolveSatelliteOriginAndMaker(name: string): {
       operator: 'ESA / EUMETSAT',
     };
   }
+  if (/^(SPOT|PLEIADES)/.test(upper)) {
+    return {
+      originCode: 'EU',
+      originCountry: 'France / Europe',
+      manufacturer: 'Airbus Defence & Space',
+      operator: 'CNES / Airbus',
+    };
+  }
   if (/^SPAINSAT/.test(upper)) {
     return {
       originCode: 'EU',
@@ -206,6 +442,22 @@ function resolveSatelliteOriginAndMaker(name: string): {
       operator: 'JAXA / JMA',
     };
   }
+  if (/^(RADARSAT|CASSIOPE|SCISAT|M3MSAT)/.test(upper)) {
+    return {
+      originCode: 'OTHER',
+      originCountry: 'Canada',
+      manufacturer: 'MDA Space',
+      operator: 'Canadian Space Agency',
+    };
+  }
+  if (/^(KOMPSAT|ARIRANG|KOREASAT)/.test(upper)) {
+    return {
+      originCode: 'OTHER',
+      originCountry: 'South Korea',
+      manufacturer: 'KARI / KAI',
+      operator: 'KARI',
+    };
+  }
   if (/^ISS/.test(upper)) {
     return {
       originCode: 'OTHER',
@@ -215,12 +467,7 @@ function resolveSatelliteOriginAndMaker(name: string): {
     };
   }
   if (/^SAUDISAT/.test(upper)) {
-    return {
-      originCode: 'OTHER',
-      originCountry: 'Saudi Arabia',
-      manufacturer: 'KACST',
-      operator: 'KACST',
-    };
+    return { originCode: 'OTHER', originCountry: 'Saudi Arabia', manufacturer: 'KACST', operator: 'KACST' };
   }
   if (/^DIWATA/.test(upper)) {
     return {
@@ -317,7 +564,63 @@ async function fetchTleApiQuery(queryString: string): Promise<TleRecord[]> {
     }
   };
 
-  return (await tryUrl(`${DIRECT_TLE_API_BASE}${queryString}`)) ?? (await tryUrl(`${PROXY_TLE_API_BASE}${queryString}`)) ?? [];
+  return (
+    (await tryUrl(`${DIRECT_TLE_API_BASE}${queryString}`)) ??
+    (await tryUrl(`${PROXY_TLE_API_BASE}${queryString}`)) ??
+    []
+  );
+}
+
+function mergeRecordsIntoActiveTles(batches: TleRecord[][], perBatchCap = 25): number {
+  const seenNorad = new Set(activeTles.map((t) => t.line1.slice(2, 7).trim()));
+  let addedTotal = 0;
+
+  for (const batch of batches) {
+    let addedBatch = 0;
+    for (const rec of batch) {
+      if (addedBatch >= perBatchCap) break;
+      const norad = rec.line1.slice(2, 7).trim();
+      if (!norad || seenNorad.has(norad)) continue;
+      seenNorad.add(norad);
+      activeTles.push(rec);
+      addedBatch += 1;
+      addedTotal += 1;
+    }
+  }
+  return addedTotal;
+}
+
+export async function fetchSatellitesForPreset(presetId: string): Promise<TrackedEntity[]> {
+  if (!presetId || presetId === 'ALL' || presetId === 'OTHER' || presetId.startsWith('QUERY:')) {
+    return propagateSatellitesAt(new Date());
+  }
+  const preset = PRESET_BY_ID.get(presetId);
+  if (!preset || fetchedPresetIds.has(presetId)) {
+    return propagateSatellitesAt(new Date());
+  }
+  fetchedPresetIds.add(presetId);
+
+  const batches = await Promise.all(
+    preset.queries.map((q) =>
+      fetchTleApiQuery(`/?search=${encodeURIComponent(q)}&page-size=20`)
+    )
+  );
+  mergeRecordsIntoActiveTles(batches, 20);
+  return propagateSatellitesAt(new Date());
+}
+
+export async function searchLiveNoradSatellites(query: string): Promise<TrackedEntity[]> {
+  const clean = query.trim();
+  if (clean.length < 2) return propagateSatellitesAt(new Date());
+  const key = clean.toUpperCase();
+  if (!fetchedSearchTerms.has(key)) {
+    fetchedSearchTerms.add(key);
+    const batch = await fetchTleApiQuery(
+      `/?search=${encodeURIComponent(clean)}&page-size=20`
+    );
+    mergeRecordsIntoActiveTles([batch], 20);
+  }
+  return propagateSatellitesAt(new Date());
 }
 
 function computeHeadingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -469,23 +772,8 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
 
     lastFetchAttempt = now;
     const started = performance.now();
-    const collected: TleRecord[] = [];
-    const seenNorad = new Set<string>();
-
-    const pushUnique = (records: TleRecord[], cap: number) => {
-      let added = 0;
-      for (const rec of records) {
-        if (added >= cap) break;
-        const norad = rec.line1.slice(2, 7).trim();
-        if (!norad || seenNorad.has(norad)) continue;
-        seenNorad.add(norad);
-        collected.push(rec);
-        added += 1;
-      }
-    };
 
     try {
-      // Direct CORS-open NORAD queries (zero CelesTrak ETIMEDOUT hangs)
       const [
         page1,
         page2,
@@ -516,44 +804,35 @@ export const satelliteFeedAdapter: FeedAdapter<TrackedEntity> = {
           .catch(() => [] as TleRecord[]),
       ]);
 
-      for (const batch of [
-        issRaw,
-        cartosat,
-        gsat,
-        himawari,
-        galileo,
-        glonass,
-        beidou,
-        starlink,
-        iridium,
-        page1,
-        page2,
-        page3,
-      ]) {
-        if (batch.length > 0) pushUnique(batch, 25);
-      }
+      mergeRecordsIntoActiveTles(
+        [
+          issRaw,
+          cartosat,
+          gsat,
+          himawari,
+          galileo,
+          glonass,
+          beidou,
+          starlink,
+          iridium,
+          page1,
+          page2,
+          page3,
+        ],
+        25
+      );
     } catch {
       // Handled below
     }
 
     const latencyMs = Math.round(performance.now() - started);
 
-    if (collected.length > 0) {
-      activeTles = collected;
+    if (activeTles.length > 0) {
       return {
         items: propagateSatellitesAt(new Date()),
         source: 'LIVE',
         latencyMs,
-        message: `NORAD TLE API + SGP4 (${collected.length} live NORAD objects)`,
-      };
-    }
-
-    if (activeTles.length > 0) {
-      return {
-        items: propagateSatellitesAt(new Date()),
-        source: 'DEGRADED',
-        latencyMs,
-        message: 'NORAD TLE refresh failed — propagating last live elements',
+        message: `NORAD TLE API + SGP4 (${activeTles.length} live NORAD objects)`,
       };
     }
 

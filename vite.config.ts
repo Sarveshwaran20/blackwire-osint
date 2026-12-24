@@ -37,6 +37,8 @@ const ADSB_PROXIES: Record<string, ProxyOptions> = {
   '/api/adsb-lol': quietProxy('https://api.adsb.lol/v2', /^\/api\/adsb-lol/),
   '/api/adsb-fi': quietProxy('https://opendata.adsb.fi/api/v2', /^\/api\/adsb-fi/),
   '/api/airlabs': quietProxy('https://airlabs.co/api/v9', /^\/api\/airlabs/),
+  '/api/hexdb': quietProxy('https://hexdb.io/api/v1', /^\/api\/hexdb/),
+  '/api/satnogs': quietProxy('https://db.satnogs.org/api', /^\/api\/satnogs/),
   '/api/tle-api': quietProxy('https://tle.ivanstanojevic.me/api/tle', /^\/api\/tle-api/),
   '/api/digitraffic': quietProxy(
     'https://meri.digitraffic.fi/api/ais/v1',

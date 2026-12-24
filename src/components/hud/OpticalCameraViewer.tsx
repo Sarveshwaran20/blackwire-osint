@@ -36,6 +36,7 @@ import {
 import { useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
 import { formatZuluTime } from '../../utils/coordinates';
+import { ToolTipButton } from './ToolTipButton';
 import { downloadTextFile } from '../../utils/sitrepExport';
 
 type OpticalMode = 'RAW' | 'THERMAL' | 'NVG';
@@ -945,81 +946,90 @@ export const OpticalCameraViewer = memo(function OpticalCameraViewer({ entity }:
       <div className="px-2 py-1.5 border-t border-[#18212C] bg-[#090D12] space-y-1.5">
         <div className="flex items-center justify-between gap-1">
           <div className="flex items-center gap-0.5">
-            <button
-              type="button"
+            <ToolTipButton
               onClick={() => stepPanTilt(24, 0, -10, 0)}
-              title="Pan Left (ArrowLeft)"
+              label="Pan Left"
+              shortcut="←"
+              side="top-start"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ArrowLeft className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => stepPanTilt(0, 20, 0, 4)}
-              title="Tilt Up (ArrowUp)"
+              label="Tilt Up"
+              shortcut="↑"
+              side="top"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ArrowUp className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => stepPanTilt(0, -20, 0, -4)}
-              title="Tilt Down (ArrowDown)"
+              label="Tilt Down"
+              shortcut="↓"
+              side="top"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ArrowDown className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => stepPanTilt(-24, 0, 10, 0)}
-              title="Pan Right (ArrowRight)"
+              label="Pan Right"
+              shortcut="→"
+              side="top"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ArrowRight className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={resetView}
-              title="Center (C)"
+              label="Center Optical View"
+              shortcut="C"
+              side="top"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <Crosshair className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => setZoomLevel((z) => Math.min(5.0, Number((z + 0.3).toFixed(1))))}
-              title="Zoom In (+)"
+              label="Optical Zoom In"
+              shortcut="+"
+              side="top"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ZoomIn className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => setZoomLevel((z) => Math.max(1.0, Number((z - 0.3).toFixed(1))))}
-              title="Zoom Out (-)"
+              label="Optical Zoom Out"
+              shortcut="-"
+              side="top"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ZoomOut className="w-3 h-3" />
-            </button>
+            </ToolTipButton>
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
+            <ToolTipButton
               onClick={() => stepCamera(-1)}
-              title="Previous Camera ([)"
+              label="Previous Camera"
+              shortcut="["
+              side="top-end"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ChevronLeft className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => stepCamera(1)}
-              title="Next Camera (])"
+              label="Next Camera"
+              shortcut="]"
+              side="top-end"
               className="p-1 rounded-[2px] border border-[#18212C] hover:border-[#2C3E52] text-[#8FA1B5] hover:text-[#D8E2EC]"
             >
               <ChevronRight className="w-3 h-3" />
-            </button>
+            </ToolTipButton>
           </div>
         </div>
 

@@ -11,6 +11,7 @@ import {
   splitAntiMeridianLine,
 } from '../../utils/geo';
 import { registerTacticalMapIcons } from './mapIcons';
+import { matchesSatelliteFilter } from '../../services/feeds/satelliteFeed';
 import { CARTO_DARK_STYLE_URL, FALLBACK_DARK_STYLE } from './mapStyles';
 import {
   createBlueprint3dLayer,
@@ -763,9 +764,11 @@ export function MapViewport() {
           if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
           if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
         }
-        if (lid === 'satellites' && filters.satelliteOriginFilter !== 'ALL') {
-          const origin = (e.metadata.originCode as string | undefined) ?? 'OTHER';
-          if (origin !== filters.satelliteOriginFilter) continue;
+        if (
+          lid === 'satellites' &&
+          !matchesSatelliteFilter(e, filters.satelliteOriginFilter)
+        ) {
+          continue;
         }
         out.push(e);
       }

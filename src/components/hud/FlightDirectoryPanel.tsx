@@ -1,12 +1,13 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Anchor, Plane, Satellite, Search, X } from 'lucide-react';
 import {
-  type AviationRoleFilter,
-  type SatelliteOriginFilter,
-  useOsintStore,
-} from '../../store/useOsintStore';
+  SATELLITE_PRESET_CATALOG,
+  fetchSatellitesForPreset,
+  matchesSatelliteFilter,
+  searchLiveNoradSatellites,
+} from '../../services/feeds/satelliteFeed';
+import { type AviationRoleFilter, useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
-import { SatellitePassPanel } from './SatellitePassPanel';
 
 type DirectoryDomain = 'AIR' | 'SEA' | 'SAT';
 type SeaFilter = 'ALL' | 'CARGO' | 'TANKER' | 'MIL';
@@ -34,7 +35,7 @@ const SEA_OPTIONS: ReadonlyArray<{ id: SeaFilter; label: string; color: string }
 ];
 
 const SAT_ORIGIN_OPTIONS: ReadonlyArray<{
-  id: SatelliteOriginFilter;
+  id: string;
   label: string;
   color: string;
 }> = [
@@ -44,7 +45,7 @@ const SAT_ORIGIN_OPTIONS: ReadonlyArray<{
   { id: 'EU', label: 'EU', color: '#00D084' },
   { id: 'RU', label: 'RU', color: '#FFB020' },
   { id: 'IN', label: 'IN', color: '#FB923C' },
-  { id: 'JP', label: 'JP', color: '#F472B6' },
+  { id: 'SPACEX', label: 'SPX', color: '#38BDF8' },
   { id: 'OTHER', label: 'OTH', color: '#C084FC' },
 ];
 
@@ -83,8 +84,8 @@ export function FlightDirectoryPanel() {
   const setSatelliteOriginFilter = useOsintStore((s) => s.setSatelliteOriginFilter);
   const layers = useOsintStore((s) => s.layers);
   const setLayer = useOsintStore((s) => s.setLayer);
+  const setLayerEntities = useOsintStore((s) => s.setLayerEntities);
   const show3D = useOsintStore((s) => s.show3D);
-  const viewport = useOsintStore((s) => s.viewport);
   const flyTo = useOsintStore((s) => s.flyTo);
   const selectEntity = useOsintStore((s) => s.selectEntity);
   const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
@@ -127,20 +128,21 @@ export function FlightDirectoryPanel() {
   }, [maritimeEntities]);
 
   const satCounts = useMemo(() => {
-    const counts: Record<SatelliteOriginFilter, number> = {
+    const counts: Record<string, number> = {
       ALL: satelliteEntities.length,
       US: 0,
       CN: 0,
       EU: 0,
       RU: 0,
       IN: 0,
-      JP: 0,
+      SPACEX: 0,
       OTHER: 0,
     };
     for (const s of satelliteEntities) {
-      const code = ((s.metadata.originCode as string | undefined) ?? 'OTHER') as SatelliteOriginFilter;
+      const code = (s.metadata.originCode as string | undefined) ?? 'OTHER';
       if (code in counts) counts[code] += 1;
       else counts.OTHER += 1;
+      if (/^STARLINK/i.test(s.callsign)) counts.SPACEX += 1;
     }
     return counts;
   }, [satelliteEntities]);
@@ -192,8 +194,7 @@ export function FlightDirectoryPanel() {
       }
     } else {
       for (const s of satelliteEntities) {
-        const originCode = (s.metadata.originCode as string | undefined) ?? 'OTHER';
-        if (satelliteOriginFilter !== 'ALL' && originCode !== satelliteOriginFilter) continue;
+        if (!matchesSatelliteFilter(s, satelliteOriginFilter)) continue;
 
         if (q) {
           const matches =
@@ -416,6 +417,38 @@ export function FlightDirectoryPanel() {
 
       {domain === 'SAT' && (
         <div className="space-y-1.5">
+          <select
+            value={
+              satelliteOriginFilter.startsWith('QUERY:') ? 'ALL' : satelliteOriginFilter
+            }
+            onChange={(e) => {
+              const id = e.target.value;
+              setSatelliteOriginFilter(id);
+              if (id !== 'ALL' && !layers.satellites) setLayer('satellites', true);
+              void fetchSatellitesForPreset(id).then((items) =>
+                setLayerEntities('satellites', items)
+              );
+            }}
+            className="w-full h-7 px-2 rounded-[2px] bg-[#06090D] border border-[#18212C] focus:border-[#A855F7] font-mono-tac text-[9.5px] text-[#D8E2EC] focus:outline-none"
+            aria-label="Filter Satellites by Country or Company"
+          >
+            <option value="ALL">All Space Agencies &amp; Companies</option>
+            <optgroup label="COUNTRIES &amp; AGENCIES">
+              {SATELLITE_PRESET_CATALOG.filter((p) => p.group === 'COUNTRY').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="COMPANIES &amp; CONSTELLATIONS">
+              {SATELLITE_PRESET_CATALOG.filter((p) => p.group === 'COMPANY').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+
           <div className="grid grid-cols-4 gap-1">
             {SAT_ORIGIN_OPTIONS.map((opt) => {
               const active = satelliteOriginFilter === opt.id;
@@ -426,6 +459,9 @@ export function FlightDirectoryPanel() {
                   onClick={() => {
                     setSatelliteOriginFilter(opt.id);
                     if (!layers.satellites) setLayer('satellites', true);
+                    void fetchSatellitesForPreset(opt.id).then((items) =>
+                      setLayerEntities('satellites', items)
+                    );
                   }}
                   className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${
                     active
@@ -440,7 +476,7 @@ export function FlightDirectoryPanel() {
                     {opt.label}
                   </div>
                   <div className="font-mono-tac text-[8px] text-[#64768A] tabular-nums">
-                    {satCounts[opt.id].toLocaleString()}
+                    {(satCounts[opt.id] ?? 0).toLocaleString()}
                   </div>
                 </button>
               );
@@ -472,12 +508,6 @@ export function FlightDirectoryPanel() {
               ))}
             </div>
           </div>
-
-          <SatellitePassPanel
-            observerLat={viewport.lat}
-            observerLon={viewport.lon}
-            observerLabel="VIEWPORT"
-          />
         </div>
       )}
 
@@ -506,6 +536,20 @@ export function FlightDirectoryPanel() {
               title="Clear Search"
             >
               <X className="w-3 h-3" />
+            </button>
+          )}
+          {domain === 'SAT' && search.trim().length >= 2 && (
+            <button
+              type="button"
+              onClick={() =>
+                void searchLiveNoradSatellites(search.trim()).then((items) =>
+                  setLayerEntities('satellites', items)
+                )
+              }
+              className="px-1.5 py-0.5 rounded-[2px] border border-[#A855F7]/50 bg-[#A855F7]/15 text-[#A855F7] font-mono-tac text-[8px] shrink-0"
+              title="Fetch live NORAD satellites matching search"
+            >
+              NORAD
             </button>
           )}
         </div>

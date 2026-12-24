@@ -21,7 +21,7 @@ export type InspectorTab = 'inspector' | 'feed' | 'air' | 'cams' | 'vehicle' | '
 
 export type AviationRoleFilter = 'ALL' | 'CIVIL' | 'MIL' | 'DRONE';
 
-export type SatelliteOriginFilter = 'ALL' | 'US' | 'CN' | 'EU' | 'RU' | 'IN' | 'JP' | 'OTHER';
+export type SatelliteOriginFilter = string;
 
 export type OpMode = 'ALL' | 'AIRSPACE' | 'MARITIME' | 'CYBER';
 

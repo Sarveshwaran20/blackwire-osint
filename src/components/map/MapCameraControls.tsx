@@ -20,6 +20,7 @@ import {
 import { useOsintStore } from '../../store/useOsintStore';
 import { haversineDistanceKm } from '../../utils/geo';
 import { computeBearingDeg } from '../../utils/sitrepExport';
+import { ToolTipButton } from '../hud/ToolTipButton';
 
 export const MapCameraControls = memo(function MapCameraControls() {
   const projection = useOsintStore((s) => s.projection);
@@ -97,10 +98,10 @@ export const MapCameraControls = memo(function MapCameraControls() {
 
         <div className="flex flex-col gap-1.5">
           <div className="hud-panel rounded-[2px] p-0.5 flex flex-col divide-y divide-[#18212C]/70">
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggleProjection}
-              title="Toggle 2D Flat / 3D Globe (G)"
+              label={projection === 'globe' ? '2D Mercator Map' : '3D Globe View'}
+              shortcut="G"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 projection === 'globe'
                   ? 'text-[#00D084] bg-white/[0.04]'
@@ -112,12 +113,12 @@ export const MapCameraControls = memo(function MapCameraControls() {
               ) : (
                 <MapIcon className="w-3.5 h-3.5" />
               )}
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggleTerminator}
-              title="Toggle Day/Night Terminator (T)"
+              label="Solar Day/Night Terminator"
+              shortcut="T"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 showTerminator
                   ? 'text-[#00D084] bg-white/[0.04]'
@@ -125,12 +126,11 @@ export const MapCameraControls = memo(function MapCameraControls() {
               }`}
             >
               <MoonStar className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggleHeatmap}
-              title="Toggle Global Traffic Density Heatmap"
+              label="Traffic Density Heatmap"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 showHeatmap
                   ? 'text-[#E5484D] bg-white/[0.06]'
@@ -138,12 +138,12 @@ export const MapCameraControls = memo(function MapCameraControls() {
               }`}
             >
               <Flame className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggle3D}
-              title="3D Blueprint Flying Airspace View (V)"
+              label="3D Blueprint Airspace"
+              shortcut="V"
               className={`flex flex-col items-center justify-center w-7 h-7 transition-colors ${
                 show3D
                   ? 'text-[#00E5FF] bg-[#00E5FF]/15'
@@ -152,12 +152,11 @@ export const MapCameraControls = memo(function MapCameraControls() {
             >
               <Box className="w-3 h-3" />
               <span className="font-mono-tac text-[7px] leading-none mt-0.5">3D</span>
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggleGridOverlay}
-              title="Toggle Coordinate Grid"
+              label="Coordinate Grid Overlay"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 showGridOverlay
                   ? 'text-[#00D084] bg-white/[0.04]'
@@ -165,12 +164,12 @@ export const MapCameraControls = memo(function MapCameraControls() {
               }`}
             >
               <Grid3X3 className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggleMeasureMode}
-              title="Measure Geodesic Distance & Bearing (L)"
+              label="Measure Distance & Bearing"
+              shortcut="L"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 measureMode
                   ? 'text-[#E59F28] bg-white/[0.06]'
@@ -178,18 +177,18 @@ export const MapCameraControls = memo(function MapCameraControls() {
               }`}
             >
               <Ruler className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={() =>
                 setWatchZoneDrawRadiusKm(watchZoneDrawRadiusKm !== null ? null : 300)
               }
-              title={
+              label={
                 watchZoneDrawRadiusKm !== null
-                  ? 'Click map to drop 300km Watch Zone (Esc to cancel)'
-                  : 'Drop Geofence Watch Zone on Map'
+                  ? 'Click Map to Place Watch Zone'
+                  : 'Drop Geofence Watch Zone (300km)'
               }
+              shortcut={watchZoneDrawRadiusKm !== null ? 'Esc' : undefined}
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 watchZoneDrawRadiusKm !== null
                   ? 'text-[#FFB020] bg-[#FFB020]/15'
@@ -197,23 +196,21 @@ export const MapCameraControls = memo(function MapCameraControls() {
               }`}
             >
               <ShieldAlert className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
 
-            <button
-              type="button"
+            <ToolTipButton
               onClick={toggleVignette}
-              title="Toggle Edge Vignette"
+              label="Edge Vignette Overlay"
               className={`flex items-center justify-center w-7 h-7 transition-colors ${
                 showVignette ? 'text-[#D8E2EC]' : 'text-[#64768A] hover:text-[#D8E2EC]'
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
           </div>
 
           <div className="hud-panel rounded-[2px] p-0.5 flex flex-col divide-y divide-[#18212C]/70">
-            <button
-              type="button"
+            <ToolTipButton
               onClick={() =>
                 flyTo(
                   viewport.lat,
@@ -223,13 +220,12 @@ export const MapCameraControls = memo(function MapCameraControls() {
                   viewport.bearing
                 )
               }
-              title="Zoom In"
+              label="Zoom In"
               className="flex items-center justify-center w-7 h-7 text-[#64768A] hover:text-[#D8E2EC] transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() =>
                 flyTo(
                   viewport.lat,
@@ -239,27 +235,22 @@ export const MapCameraControls = memo(function MapCameraControls() {
                   viewport.bearing
                 )
               }
-              title="Zoom Out"
+              label="Zoom Out"
               className="flex items-center justify-center w-7 h-7 text-[#64768A] hover:text-[#D8E2EC] transition-colors"
             >
               <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={() => flyTo(viewport.lat, viewport.lon, viewport.zoom, 0, 0)}
-              title="North Up"
+              label="Align North Up"
               className="flex items-center justify-center w-7 h-7 text-[#64768A] hover:text-[#D8E2EC] transition-colors"
             >
               <Compass className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={toggleAutoRecenter}
-              title={
-                autoRecenter
-                  ? 'Auto-Recenter ACTIVE (8s idle returns to target/global) [A]'
-                  : 'Enable Auto-Recenter Map on Idle (A)'
-              }
+              label={autoRecenter ? 'Auto-Recenter Active (8s)' : 'Auto-Recenter on Idle'}
+              shortcut="A"
               className={`relative flex items-center justify-center w-7 h-7 transition-colors ${
                 autoRecenter
                   ? 'text-[#00D084] bg-[#00D084]/12'
@@ -270,38 +261,36 @@ export const MapCameraControls = memo(function MapCameraControls() {
               {autoRecenter && (
                 <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#00D084]" />
               )}
-            </button>
-            <button
-              type="button"
+            </ToolTipButton>
+            <ToolTipButton
               onClick={resetCamera}
-              title="Reset Global View (R)"
+              label="Reset Global Camera"
+              shortcut="R"
               className="flex items-center justify-center w-7 h-7 text-[#64768A] hover:text-[#D8E2EC] transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+            </ToolTipButton>
           </div>
 
           {rangeRings.length > 0 && (
-            <button
-              type="button"
+            <ToolTipButton
               onClick={clearRangeRings}
-              title="Clear Range Rings"
+              label="Clear Range Rings"
               className="hud-panel rounded-[2px] px-1.5 py-1 flex items-center justify-center gap-1 text-[9px] font-mono-tac text-[#D8E2EC] hover:border-[#2C3E52]"
             >
               <Layers className="w-2.5 h-2.5 text-[#00D084]" />
               <span>{rangeRings.length}</span>
-            </button>
+            </ToolTipButton>
           )}
           {watchZones.length > 0 && (
-            <button
-              type="button"
+            <ToolTipButton
               onClick={clearWatchZones}
-              title="Clear Watch Zones"
+              label="Clear Watch Zones"
               className="hud-panel rounded-[2px] px-1.5 py-1 flex items-center justify-center gap-1 text-[9px] font-mono-tac text-[#FFB020] hover:border-[#FFB020]/60"
             >
               <ShieldAlert className="w-2.5 h-2.5" />
               <span>{watchZones.length}</span>
-            </button>
+            </ToolTipButton>
           )}
         </div>
       </div>

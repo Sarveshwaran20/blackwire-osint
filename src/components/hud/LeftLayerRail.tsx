@@ -1,6 +1,11 @@
-import { memo } from 'react';
-import { ChevronLeft, ChevronRight, Layers, Star, X } from 'lucide-react';
+import { memo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Layers, Search, Star, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import {
+  SATELLITE_PRESET_CATALOG,
+  fetchSatellitesForPreset,
+  searchLiveNoradSatellites,
+} from '../../services/feeds/satelliteFeed';
 import { useOsintStore } from '../../store/useOsintStore';
 import type { EntityStatus, FeedKey, LayerId } from '../../types/osint';
 import { LAYER_META, REGION_PRESETS } from '../../utils/constants';
@@ -55,6 +60,45 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
   const watchlist = useOsintStore((s) => s.watchlist);
   const removeWatchlistItem = useOsintStore((s) => s.removeWatchlistItem);
   const selectEntity = useOsintStore((s) => s.selectEntity);
+  const setLayer = useOsintStore((s) => s.setLayer);
+  const setLayerEntities = useOsintStore((s) => s.setLayerEntities);
+
+  const [satQuery, setSatQuery] = useState('');
+  const [satFetching, setSatFetching] = useState(false);
+
+  const handleSelectSatellitePreset = async (presetId: string) => {
+    setSatelliteOriginFilter(presetId);
+    if (presetId !== 'ALL' && !layers.satellites) {
+      setLayer('satellites', true);
+    }
+    if (presetId !== 'ALL' && presetId !== 'OTHER' && !presetId.startsWith('QUERY:')) {
+      setSatFetching(true);
+      try {
+        const updated = await fetchSatellitesForPreset(presetId);
+        setLayerEntities('satellites', updated);
+      } finally {
+        setSatFetching(false);
+      }
+    }
+  };
+
+  const handleSatelliteSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = satQuery.trim();
+    if (!q) {
+      setSatelliteOriginFilter('ALL');
+      return;
+    }
+    if (!layers.satellites) setLayer('satellites', true);
+    setSatelliteOriginFilter(`QUERY:${q}`);
+    setSatFetching(true);
+    try {
+      const updated = await searchLiveNoradSatellites(q);
+      setLayerEntities('satellites', updated);
+    } finally {
+      setSatFetching(false);
+    }
+  };
 
   if (!hudVisible) return null;
 
@@ -260,11 +304,82 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
             </div>
           </div>
 
-          <div>
-            <div className="flex justify-between font-mono-tac text-[9px] mb-1">
-              <span className="text-[#64768A]">SATELLITE ORIGIN</span>
-              <span className="text-[#A855F7]">{filters.satelliteOriginFilter}</span>
+          <div className="space-y-1.5">
+            <div className="flex justify-between font-mono-tac text-[9px]">
+              <span className="text-[#64768A]">SATELLITE COUNTRY / CO.</span>
+              <span className="text-[#A855F7] truncate max-w-[82px]">
+                {satFetching
+                  ? 'LOADING...'
+                  : filters.satelliteOriginFilter.startsWith('QUERY:')
+                    ? filters.satelliteOriginFilter.slice(6).toUpperCase()
+                    : filters.satelliteOriginFilter}
+              </span>
             </div>
+
+            <select
+              value={
+                filters.satelliteOriginFilter.startsWith('QUERY:')
+                  ? 'ALL'
+                  : filters.satelliteOriginFilter
+              }
+              onChange={(e) => void handleSelectSatellitePreset(e.target.value)}
+              className="w-full h-7 px-1.5 rounded-[2px] bg-[#06090D] border border-[#18212C] focus:border-[#A855F7] font-mono-tac text-[9px] text-[#D8E2EC] focus:outline-none"
+              aria-label="Filter Satellites by Country or Company"
+            >
+              <option value="ALL">All Countries &amp; Companies</option>
+              <optgroup label="COUNTRIES &amp; AGENCIES">
+                {SATELLITE_PRESET_CATALOG.filter((p) => p.group === 'COUNTRY').map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="COMPANIES &amp; CONSTELLATIONS">
+                {SATELLITE_PRESET_CATALOG.filter((p) => p.group === 'COMPANY').map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+
+            <form onSubmit={handleSatelliteSearch} className="flex gap-1">
+              <div className="flex-1 flex items-center gap-1 bg-[#06090D] border border-[#18212C] px-1.5 py-0.5 rounded-[2px]">
+                <Search className="w-2.5 h-2.5 text-[#64768A] shrink-0" />
+                <input
+                  type="text"
+                  value={satQuery}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSatQuery(v);
+                    setSatelliteOriginFilter(v.trim() ? `QUERY:${v.trim()}` : 'ALL');
+                  }}
+                  placeholder="SpaceX, ISRO, Planet..."
+                  className="w-full bg-transparent font-mono-tac text-[9px] text-[#D8E2EC] placeholder:text-[#4F6073] focus:outline-none"
+                />
+                {satQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSatQuery('');
+                      setSatelliteOriginFilter('ALL');
+                    }}
+                    className="text-[#64768A] hover:text-[#D8E2EC]"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={satFetching}
+                className="px-1.5 rounded-[2px] border border-[#18212C] bg-[#06090D] hover:border-[#A855F7] font-mono-tac text-[8px] text-[#A855F7] disabled:opacity-50"
+                title="Fetch live registered NORAD satellites matching query"
+              >
+                FIND
+              </button>
+            </form>
+
             <div className="grid grid-cols-4 gap-1">
               {(
                 [
@@ -274,7 +389,7 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
                   { id: 'EU', label: 'EU', color: '#00D084' },
                   { id: 'RU', label: 'RU', color: '#FFB020' },
                   { id: 'IN', label: 'IN', color: '#FB923C' },
-                  { id: 'JP', label: 'JP', color: '#F472B6' },
+                  { id: 'SPACEX', label: 'SPX', color: '#38BDF8' },
                   { id: 'OTHER', label: 'OTH', color: '#C084FC' },
                 ] as const
               ).map((opt) => {
@@ -283,7 +398,7 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setSatelliteOriginFilter(opt.id)}
+                    onClick={() => void handleSelectSatellitePreset(opt.id)}
                     className={`py-1 rounded-[2px] border font-mono-tac text-[8px] text-center transition-colors ${
                       active
                         ? 'border-[#2C3E52] bg-[#06090D]'

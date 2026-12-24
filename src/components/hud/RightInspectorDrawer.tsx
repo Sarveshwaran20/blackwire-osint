@@ -8,7 +8,6 @@ import {
   ChevronRight,
   CircleDot,
   Copy,
-  Cpu,
   Crosshair,
   Download,
   Lock,
@@ -18,7 +17,6 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { classifyEntityTelemetry } from '../../ml/inference';
 import { runReconLookup, reconResultToEntity } from '../../services/recon/reconService';
 import { useOsintStore } from '../../store/useOsintStore';
 import type { SeverityLevel, TrackedEntity } from '../../types/osint';
@@ -33,7 +31,7 @@ import {
 import { haversineDistanceKm } from '../../utils/geo';
 import { LocalWeatherStrip } from './LocalWeatherStrip';
 import { ProximityRadarPanel } from './ProximityRadarPanel';
-import { SatellitePassPanel } from './SatellitePassPanel';
+import { RegisteredDossierPanel } from './RegisteredDossierPanel';
 import { WatchZoneMonitor } from './WatchZoneMonitor';
 
 const OpticalCameraViewer = lazy(() =>
@@ -74,10 +72,6 @@ export function RightInspectorDrawer() {
 
   const cameras = useOsintStore((s) => s.entitiesByLayer.cameras);
   const offlineCameraIds = useOsintStore((s) => s.offlineCameraIds);
-  const aviation = useOsintStore((s) => (s.activeDrawerTab === 'feed' ? s.entitiesByLayer.aviation : EMPTY_LIST));
-  const maritime = useOsintStore((s) => (s.activeDrawerTab === 'feed' ? s.entitiesByLayer.maritime : EMPTY_LIST));
-  const seismic = useOsintStore((s) => (s.activeDrawerTab === 'feed' ? s.entitiesByLayer.seismic : EMPTY_LIST));
-  const cyber = useOsintStore((s) => (s.activeDrawerTab === 'feed' ? s.entitiesByLayer.cyber : EMPTY_LIST));
   const selectedEntity = useOsintStore((s) => {
     const id = s.selectedEntityId;
     if (!id) return null;
@@ -115,11 +109,6 @@ export function RightInspectorDrawer() {
   const [camFilter, setCamFilter] = useState<'ALL' | 'HD_720' | 'US' | 'NO' | 'ID'>('HD_720');
   const [camSearch, setCamSearch] = useState('');
 
-  const selectedTelemetryMl = useMemo(() => {
-    if (!selectedEntity) return null;
-    return classifyEntityTelemetry(selectedEntity);
-  }, [selectedEntity]);
-
   const nearestCamera = useMemo(() => {
     if (!selectedEntity || selectedEntity.layer === 'cameras') return null;
     if (cameras.length === 0) return null;
@@ -151,37 +140,6 @@ export function RightInspectorDrawer() {
     if (eventSeverityFilter === 'ALL') return events;
     return events.filter((e) => e.severity === eventSeverityFilter);
   }, [eventSeverityFilter, events]);
-
-  // Global ML Threat Sweep across non-camera tracked entities
-  const mlThreatSweep = useMemo(() => {
-    if (activeDrawerTab !== 'feed') return [];
-    const candidates = [
-      ...cyber,
-      ...seismic,
-      ...aviation.slice(0, 40),
-      ...maritime.slice(0, 30),
-    ];
-    const scored = candidates
-      .map((ent) => {
-        const pred = classifyEntityTelemetry(ent);
-        const riskScore =
-          (pred.probabilities[2]?.prob ?? 0) * 1.0 +
-          (pred.probabilities[1]?.prob ?? 0) * 0.45;
-        return { entity: ent, pred, riskScore };
-      })
-      .sort((a, b) => b.riskScore - a.riskScore);
-
-    const seenKeys = new Set<string>();
-    const uniqueTop: typeof scored = [];
-    for (const item of scored) {
-      const dedupKey = item.entity.callsign.trim().toUpperCase();
-      if (seenKeys.has(dedupKey)) continue;
-      seenKeys.add(dedupKey);
-      uniqueTop.push(item);
-      if (uniqueTop.length >= 4) break;
-    }
-    return uniqueTop;
-  }, [activeDrawerTab, aviation, cyber, maritime, seismic]);
 
   const filteredCameras = useMemo(() => {
     if (activeDrawerTab !== 'cams') return EMPTY_LIST;
@@ -463,45 +421,8 @@ export function RightInspectorDrawer() {
                   </Suspense>
                 )}
 
-                {/* Trained ML Threat / Anomaly Classifier */}
-                {selectedTelemetryMl && (
-                  <div className="border border-[#18212C] rounded-[2px] bg-[#06090D] p-2 space-y-1.5 font-mono-tac">
-                    <div className="flex items-center justify-between text-[9px]">
-                      <span className="flex items-center gap-1 text-[#64768A]">
-                        <Cpu className="w-2.5 h-2.5 text-[#38BDF8]" />
-                        <span>{selectedTelemetryMl.modelName}</span>
-                      </span>
-                      <span
-                        className={
-                          selectedTelemetryMl.predictedIndex === 2
-                            ? 'text-[#E5484D]'
-                            : selectedTelemetryMl.predictedIndex === 1
-                              ? 'text-[#E59F28]'
-                              : 'text-[#00D084]'
-                        }
-                      >
-                        {selectedTelemetryMl.predictedLabel} (
-                        {Math.round(selectedTelemetryMl.confidence * 100)}%)
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1 text-[8px]">
-                      {selectedTelemetryMl.probabilities.map((p) => (
-                        <div key={p.label} className="space-y-0.5">
-                          <div className="flex justify-between text-[#64768A]">
-                            <span>{p.label.split(' ')[0]}</span>
-                            <span className="text-[#8FA1B5]">{Math.round(p.prob * 100)}%</span>
-                          </div>
-                          <div className="h-1 bg-[#18212C] overflow-hidden">
-                            <div
-                              className="h-full bg-[#38BDF8]"
-                              style={{ width: `${Math.round(p.prob * 100)}%` }}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {/* Official Registry Record (HexDB / adsb.fi / SatNOGS / AIS) */}
+                <RegisteredDossierPanel entity={selectedEntity} />
 
                 {/* Nearest Camera Shortcut */}
                 {nearestCamera && (
@@ -717,11 +638,6 @@ export function RightInspectorDrawer() {
 
                 {/* Proximity Radar & Overhead Satellites */}
                 <ProximityRadarPanel target={selectedEntity} />
-                <SatellitePassPanel
-                  observerLat={selectedEntity.lat}
-                  observerLon={selectedEntity.lon}
-                  observerLabel={selectedEntity.callsign.slice(0, 10)}
-                />
 
                 {/* Raw Payload */}
                 <div className="border border-[#18212C] rounded-[2px] bg-[#06090D]">
@@ -751,44 +667,6 @@ export function RightInspectorDrawer() {
         {activeDrawerTab === 'feed' && (
           <div className="space-y-2.5">
             <WatchZoneMonitor />
-            {/* Global ML Threat Sweep Summary */}
-            {mlThreatSweep.length > 0 && (
-              <div className="border border-[#18212C] rounded-[2px] bg-[#06090D] p-2 space-y-1">
-                <div className="flex items-center justify-between font-mono-tac text-[9px] text-[#64768A]">
-                  <span className="flex items-center gap-1">
-                    <Cpu className="w-2.5 h-2.5 text-[#38BDF8]" />
-                    <span>ML THREAT SWEEP</span>
-                  </span>
-                  <span>TOP {mlThreatSweep.length}</span>
-                </div>
-                <div className="divide-y divide-[#18212C]/70">
-                  {mlThreatSweep.map(({ entity, pred, riskScore }) => (
-                    <button
-                      key={entity.id}
-                      type="button"
-                      onClick={() => {
-                        flyTo(entity.lat, entity.lon, 5.2, 20, 0);
-                        selectEntity(entity.id);
-                      }}
-                      className="w-full py-1 flex items-center justify-between gap-2 text-left font-mono-tac text-[9px] hover:bg-white/[0.03]"
-                    >
-                      <span className="text-[#D8E2EC] truncate">{entity.callsign}</span>
-                      <span
-                        className={
-                          pred.predictedIndex === 2
-                            ? 'text-[#E5484D] shrink-0'
-                            : pred.predictedIndex === 1
-                              ? 'text-[#E59F28] shrink-0'
-                              : 'text-[#00D084] shrink-0'
-                        }
-                      >
-                        {Math.round(riskScore * 100)}% {pred.predictedLabel.split(' ')[0]}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="flex items-center justify-between pb-2 border-b border-[#18212C]">
               <div className="flex items-center gap-1">
