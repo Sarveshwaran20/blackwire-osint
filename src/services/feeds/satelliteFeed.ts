@@ -638,6 +638,9 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
   if (activeTles.length === 0) return [];
   const entities: TrackedEntity[] = [];
   const epochMs = now.getTime();
+  const gmst = satellite.gstime(now);
+  const ahead = new Date(epochMs + 15_000);
+  const gmstAhead = satellite.gstime(ahead);
 
   for (const tle of activeTles) {
     try {
@@ -650,7 +653,6 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
 
       const pv = satellite.propagate(satrec, now);
       if (!pv || typeof pv.position === 'boolean' || !pv.position) continue;
-      const gmst = satellite.gstime(now);
       const geo = satellite.eciToGeodetic(pv.position, gmst);
 
       const lat = satellite.degreesLat(geo.latitude);
@@ -666,14 +668,10 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
         );
       }
 
-      const ahead = new Date(epochMs + 15_000);
       const pvAhead = satellite.propagate(satrec, ahead);
       let heading = 75;
       if (pvAhead && pvAhead.position && typeof pvAhead.position !== 'boolean') {
-        const geoAhead = satellite.eciToGeodetic(
-          pvAhead.position,
-          satellite.gstime(ahead)
-        );
+        const geoAhead = satellite.eciToGeodetic(pvAhead.position, gmstAhead);
         const lat2 = satellite.degreesLat(geoAhead.latitude);
         const lon2 = normalizeLon(satellite.degreesLong(geoAhead.longitude));
         if (!Number.isNaN(lat2) && !Number.isNaN(lon2)) {
@@ -682,7 +680,7 @@ export function propagateSatellitesAt(now = new Date()): TrackedEntity[] {
       }
 
       let cachedOrbit = orbitPathCache.get(tleKey);
-      if (!cachedOrbit || epochMs - cachedOrbit.computedAt > 45_000) {
+      if (!cachedOrbit || epochMs - cachedOrbit.computedAt > 120_000) {
         const orbitPath: Array<[number, number]> = [];
         for (let m = -36; m <= 54; m += 3) {
           const tSample = new Date(epochMs + m * 60_000);

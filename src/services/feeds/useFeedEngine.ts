@@ -228,18 +228,18 @@ export function useFeedEngine() {
       if (s.playbackIndex !== null) return;
 
       tickCount++;
-      const nextSat = propagateSatellitesAt(new Date());
-      const nextAv = advanceAviationFleet(s.entitiesByLayer.aviation, 4.0);
-      const nextMar = advanceMaritimeFleet(s.entitiesByLayer.maritime);
-
-      if (nextSat.length > 0 || s.entitiesByLayer.satellites.length > 0) {
-        s.setLayerEntities('satellites', nextSat);
+      // Only propagate kinematic layers that are actively visible
+      if (s.layers.satellites) {
+        const nextSat = propagateSatellitesAt(new Date());
+        if (nextSat.length > 0 || s.entitiesByLayer.satellites.length > 0) {
+          s.setLayerEntities('satellites', nextSat);
+        }
       }
-      if (nextAv.length > 0) {
-        s.setLayerEntities('aviation', nextAv);
+      if (s.layers.aviation && s.entitiesByLayer.aviation.length > 0) {
+        s.setLayerEntities('aviation', advanceAviationFleet(s.entitiesByLayer.aviation, 4.0));
       }
-      if (nextMar.length > 0) {
-        s.setLayerEntities('maritime', nextMar);
+      if (s.layers.maritime && s.entitiesByLayer.maritime.length > 0) {
+        s.setLayerEntities('maritime', advanceMaritimeFleet(s.entitiesByLayer.maritime));
       }
 
       if (tickCount % 3 === 0) {

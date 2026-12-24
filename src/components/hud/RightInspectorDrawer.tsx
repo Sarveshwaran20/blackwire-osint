@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import {
   Activity,
   BookmarkPlus,
@@ -63,7 +63,7 @@ function formatMetaKey(key: string): string {
 
 const EMPTY_LIST: TrackedEntity[] = [];
 
-export function RightInspectorDrawer() {
+export const RightInspectorDrawer = memo(function RightInspectorDrawer() {
   const hudVisible = useOsintStore((s) => s.hudVisible);
   const rightDrawerOpen = useOsintStore((s) => s.rightDrawerOpen);
   const setRightDrawerOpen = useOsintStore((s) => s.setRightDrawerOpen);
@@ -109,11 +109,21 @@ export function RightInspectorDrawer() {
   const [camFilter, setCamFilter] = useState<'ALL' | 'HD_720' | 'US' | 'NO' | 'ID'>('HD_720');
   const [camSearch, setCamSearch] = useState('');
 
+  const selectedPosLatBucket = selectedEntity ? Math.round(selectedEntity.lat * 20) : 0;
+  const selectedPosLonBucket = selectedEntity ? Math.round(selectedEntity.lon * 20) : 0;
+
   const nearestCamera = useMemo(() => {
-    if (!selectedEntity || selectedEntity.layer === 'cameras') return null;
-    if (cameras.length === 0) return null;
-    const targetLat = selectedEntity.lat;
-    const targetLon = selectedEntity.lon;
+    if (
+      !rightDrawerOpen ||
+      activeDrawerTab !== 'inspector' ||
+      !selectedEntity ||
+      selectedEntity.layer === 'cameras' ||
+      cameras.length === 0
+    ) {
+      return null;
+    }
+    const targetLat = selectedPosLatBucket / 20;
+    const targetLon = selectedPosLonBucket / 20;
     const cosLat2 = Math.max(0.05, Math.cos((targetLat * Math.PI) / 180) ** 2);
 
     let bestCam: TrackedEntity | null = null;
@@ -132,14 +142,24 @@ export function RightInspectorDrawer() {
     if (!bestCam) return null;
     return {
       cam: bestCam,
-      distKm: haversineDistanceKm(targetLat, targetLon, bestCam.lat, bestCam.lon),
+      distKm: haversineDistanceKm(selectedEntity.lat, selectedEntity.lon, bestCam.lat, bestCam.lon),
     };
-  }, [cameras, offlineCameraIds, selectedEntity]);
+  }, [
+    activeDrawerTab,
+    cameras,
+    offlineCameraIds,
+    rightDrawerOpen,
+    selectedEntity?.id,
+    selectedEntity?.layer,
+    selectedPosLatBucket,
+    selectedPosLonBucket,
+  ]);
 
   const filteredEvents = useMemo(() => {
+    if (!rightDrawerOpen || activeDrawerTab !== 'feed') return [];
     if (eventSeverityFilter === 'ALL') return events;
     return events.filter((e) => e.severity === eventSeverityFilter);
-  }, [eventSeverityFilter, events]);
+  }, [activeDrawerTab, eventSeverityFilter, events, rightDrawerOpen]);
 
   const filteredCameras = useMemo(() => {
     if (activeDrawerTab !== 'cams') return EMPTY_LIST;
@@ -968,4 +988,4 @@ export function RightInspectorDrawer() {
       </div>
     </aside>
   );
-}
+});

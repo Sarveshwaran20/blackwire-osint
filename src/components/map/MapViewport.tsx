@@ -51,6 +51,20 @@ function getCachedOrbitSegments(path: Array<[number, number]>): Array<Array<[num
   return cached;
 }
 
+const trailSegmentCache = new WeakMap<
+  Array<[number, number]>,
+  Array<Array<[number, number]>>
+>();
+
+function getCachedTrailSegments(path: Array<[number, number]>): Array<Array<[number, number]>> {
+  let cached = trailSegmentCache.get(path);
+  if (!cached) {
+    cached = splitAntiMeridianLine(path);
+    trailSegmentCache.set(path, cached);
+  }
+  return cached;
+}
+
 const BLUEPRINT_WORLD_TINT_FC: GeoJSON.FeatureCollection = {
   type: 'FeatureCollection',
   features: [
@@ -1305,9 +1319,17 @@ export function MapViewport() {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
-    const fovFeatures: GeoJSON.Feature[] = [];
-    const zoom = map.getZoom();
+    const src = map.getSource('camera-fov-source') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
 
+    const zoom = map.getZoom();
+    const isCamSelected = Boolean(selectedEntityId?.startsWith('cam-'));
+    if (zoom < 6.0 && !isCamSelected) {
+      src.setData(EMPTY_FC);
+      return;
+    }
+
+    const fovFeatures: GeoJSON.Feature[] = [];
     for (const c of visibleCameras) {
       const isSelected = c.id === selectedEntityId;
       if (c.camera && (isSelected || (zoom >= 6.0 && fovFeatures.length < 24))) {
@@ -1327,8 +1349,7 @@ export function MapViewport() {
       }
     }
 
-    const src = map.getSource('camera-fov-source') as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData({ type: 'FeatureCollection', features: fovFeatures });
+    src.setData({ type: 'FeatureCollection', features: fovFeatures });
   }, [visibleCameras, selectedEntityId, styleReadyTick]);
 
   // Sync static overlays (seismic epicenters & cyber/recon great-circle arcs) ONLY when static layers change
@@ -1392,13 +1413,15 @@ export function MapViewport() {
   }, [visibleStaticEntities, styleReadyTick]);
 
   const selectedSatForRing = useMemo(() => {
-    if (!selectedEntityId || !selectedEntityId.startsWith('sat-')) return null;
+    if (!selectedEntityId || !selectedEntityId.startsWith('sat-') || !layers.satellites) {
+      return null;
+    }
     return (
-      visibleMovingEntities.find(
-        (e) => e.id === selectedEntityId && e.layer === 'satellites' && e.footprintKm
+      (activeEntitiesByLayer.satellites ?? []).find(
+        (e) => e.id === selectedEntityId && e.footprintKm
       ) ?? null
     );
-  }, [selectedEntityId, visibleMovingEntities]);
+  }, [activeEntitiesByLayer.satellites, layers.satellites, selectedEntityId]);
 
   // Sync operator range rings & selected satellite sensor footprint without touching static overlays
   useEffect(() => {
@@ -1451,78 +1474,39 @@ export function MapViewport() {
     if (ringSrc) ringSrc.setData({ type: 'FeatureCollection', features: ringFeatures });
   }, [rangeRings, watchZones, selectedSatForRing, styleReadyTick]);
 
-  // Sync dynamic WebGL GeoJSON entity sources cleanly
+  // 1. Sync main entities-source ONLY when entity positions/filters change (never on target click/selection!)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
-    const entityFeatures: GeoJSON.Feature[] = [];
-    const trailFeatures: GeoJSON.Feature[] = [];
-    const vectorFeatures: GeoJSON.Feature[] = [];
-    const selectedFeatures: GeoJSON.Feature[] = [];
+    const entityFeatures = new Array<GeoJSON.Feature>(
+      visibleStaticEntities.length + visibleMovingEntities.length
+    );
+    let writeIdx = 0;
 
-    let selectedEntity: TrackedEntity | undefined;
-
-    if (selectedEntityId && selectedEntityId.startsWith('cam-')) {
-      for (const c of visibleCameras) {
-        if (c.id === selectedEntityId) {
-          selectedEntity = c;
-          selectedFeatures.push({
-            type: 'Feature',
-            properties: { id: c.id },
-            geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
-          });
-          break;
-        }
-      }
+    for (let i = 0; i < visibleStaticEntities.length; i++) {
+      const e = visibleStaticEntities[i];
+      if (e.layer === 'seismic') continue;
+      entityFeatures[writeIdx++] = {
+        type: 'Feature',
+        properties: {
+          id: e.id,
+          layer: e.layer,
+          callsign: e.callsign,
+          classification: e.classification,
+          severity: e.severity,
+          heading: e.heading,
+        },
+        geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+      };
     }
-
-    for (const e of visibleStaticEntities) {
-      if (e.id === selectedEntityId) {
-        selectedEntity = e;
-        selectedFeatures.push({
-          type: 'Feature',
-          properties: { id: e.id },
-          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
-        });
-      }
-      if (e.layer !== 'seismic') {
-        entityFeatures.push({
-          type: 'Feature',
-          properties: {
-            id: e.id,
-            layer: e.layer,
-            callsign: e.callsign,
-            classification: e.classification,
-            severity: e.severity,
-            heading: e.heading,
-          },
-          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
-        });
-      }
-    }
-
-    const zoom = map.getZoom();
-    const showCivilAirVec = zoom >= 5.2;
-    const showCivilSeaVec = zoom >= 4.5;
-    let shownSatOrbits = 0;
 
     for (let i = 0; i < visibleMovingEntities.length; i++) {
       const e = visibleMovingEntities[i];
-      const isSelected = e.id === selectedEntityId;
-      if (isSelected) {
-        selectedEntity = e;
-        selectedFeatures.push({
-          type: 'Feature',
-          properties: { id: e.id },
-          geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
-        });
-      }
-
       const role = e.metadata.aircraftRole as string | undefined;
       const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
       const originCode = (e.metadata.originCode as string | undefined) ?? 'OTHER';
-      entityFeatures.push({
+      entityFeatures[writeIdx++] = {
         type: 'Feature',
         properties: {
           id: e.id,
@@ -1536,9 +1520,33 @@ export function MapViewport() {
           heading: e.heading,
         },
         geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
-      });
+      };
+    }
 
-      // Velocity heading vectors (always shown for MIL/DRONE/selected; underway ships/civil air when zoomed in)
+    entityFeatures.length = writeIdx;
+    const src = map.getSource('entities-source') as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData({ type: 'FeatureCollection', features: entityFeatures });
+  }, [visibleMovingEntities, visibleStaticEntities, styleReadyTick]);
+
+  // 2. Sync trails, orbital ground tracks & velocity vectors independently from 15k point updates
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const trailFeatures: GeoJSON.Feature[] = [];
+    const vectorFeatures: GeoJSON.Feature[] = [];
+
+    const zoom = map.getZoom();
+    const showCivilAirVec = zoom >= 5.2;
+    const showCivilSeaVec = zoom >= 4.5;
+    let shownSatOrbits = 0;
+
+    for (let i = 0; i < visibleMovingEntities.length; i++) {
+      const e = visibleMovingEntities[i];
+      const isSelected = e.id === selectedEntityId;
+      const role = e.metadata.aircraftRole as string | undefined;
+      const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+
       const drawVector =
         (e.layer === 'maritime' &&
           e.speed >= 0.5 &&
@@ -1574,9 +1582,8 @@ export function MapViewport() {
         }
       }
 
-      // Trails & Satellite Orbital Paths
       if ((showTrails || isSelected) && e.trail && e.trail.length > 1) {
-        const segs = splitAntiMeridianLine(e.trail);
+        const segs = getCachedTrailSegments(e.trail);
         for (const seg of segs) {
           trailFeatures.push({
             type: 'Feature',
@@ -1637,17 +1644,65 @@ export function MapViewport() {
       }
     }
 
-    const setSrc = (name: string, features: GeoJSON.Feature[]) => {
-      const src = map.getSource(name) as maplibregl.GeoJSONSource | undefined;
-      if (src) src.setData({ type: 'FeatureCollection', features });
-    };
+    const trailsSrc = map.getSource('trails-source') as maplibregl.GeoJSONSource | undefined;
+    if (trailsSrc) trailsSrc.setData({ type: 'FeatureCollection', features: trailFeatures });
 
-    setSrc('entities-source', entityFeatures);
-    setSrc('trails-source', trailFeatures);
-    setSrc('vectors-source', vectorFeatures);
-    setSrc('selected-source', selectedFeatures);
+    const vecSrc = map.getSource('vectors-source') as maplibregl.GeoJSONSource | undefined;
+    if (vecSrc) vecSrc.setData({ type: 'FeatureCollection', features: vectorFeatures });
+  }, [
+    visibleMovingEntities,
+    selectedEntityId,
+    showTrails,
+    filters.satelliteOriginFilter,
+    styleReadyTick,
+  ]);
 
-    // Follow camera lock
+  // 3. Sync single selected target reticle & follow-camera lock without touching 15k entity points
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    const selSrc = map.getSource('selected-source') as maplibregl.GeoJSONSource | undefined;
+    if (!selectedEntityId) {
+      if (selSrc) selSrc.setData(EMPTY_FC);
+      return;
+    }
+
+    let selectedEntity: TrackedEntity | undefined;
+    if (selectedEntityId.startsWith('cam-')) {
+      selectedEntity = visibleCameras.find((c) => c.id === selectedEntityId);
+    } else if (
+      selectedEntityId.startsWith('ac-') ||
+      selectedEntityId.startsWith('sat-') ||
+      selectedEntityId.startsWith('ais-')
+    ) {
+      selectedEntity = visibleMovingEntities.find((e) => e.id === selectedEntityId);
+    } else {
+      selectedEntity =
+        visibleStaticEntities.find((e) => e.id === selectedEntityId) ??
+        visibleMovingEntities.find((e) => e.id === selectedEntityId);
+    }
+
+    if (selSrc) {
+      selSrc.setData(
+        selectedEntity
+          ? {
+              type: 'FeatureCollection',
+              features: [
+                {
+                  type: 'Feature',
+                  properties: { id: selectedEntity.id },
+                  geometry: {
+                    type: 'Point',
+                    coordinates: [selectedEntity.lon, selectedEntity.lat],
+                  },
+                },
+              ],
+            }
+          : EMPTY_FC
+      );
+    }
+
     if (followEntityId && selectedEntity && selectedEntity.id === followEntityId) {
       map.easeTo({
         center: [selectedEntity.lon, selectedEntity.lat],
@@ -1655,12 +1710,11 @@ export function MapViewport() {
       });
     }
   }, [
+    selectedEntityId,
+    followEntityId,
     visibleMovingEntities,
     visibleStaticEntities,
     visibleCameras,
-    selectedEntityId,
-    followEntityId,
-    showTrails,
     styleReadyTick,
   ]);
 

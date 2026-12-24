@@ -1,5 +1,6 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Anchor, Plane, Satellite, Search, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   SATELLITE_PRESET_CATALOG,
   fetchSatellitesForPreset,
@@ -8,6 +9,8 @@ import {
 } from '../../services/feeds/satelliteFeed';
 import { type AviationRoleFilter, useOsintStore } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
+
+const EMPTY_LIST: TrackedEntity[] = [];
 
 type DirectoryDomain = 'AIR' | 'SEA' | 'SAT';
 type SeaFilter = 'ALL' | 'CARGO' | 'TANKER' | 'MIL';
@@ -77,10 +80,35 @@ function formatFlightLevel(altitudeM: number): string {
   return `FL${String(Math.round(ft / 100)).padStart(3, '0')}`;
 }
 
-export function FlightDirectoryPanel() {
-  const aviationEntities = useOsintStore((s) => s.entitiesByLayer.aviation);
-  const maritimeEntities = useOsintStore((s) => s.entitiesByLayer.maritime);
-  const satelliteEntities = useOsintStore((s) => s.entitiesByLayer.satellites);
+export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
+  const [domain, setDomain] = useState<DirectoryDomain>('AIR');
+  const [seaFilter, setSeaFilter] = useState<SeaFilter>('ALL');
+  const [satGroupMode, setSatGroupMode] = useState<SatGroupMode>('ORIGIN');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('ALT');
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search), 120);
+    return () => window.clearTimeout(id);
+  }, [search]);
+
+  const domainCounts = useOsintStore(
+    useShallow((s) => ({
+      air: s.entitiesByLayer.aviation.length,
+      sea: s.entitiesByLayer.maritime.length,
+      sat: s.entitiesByLayer.satellites.length,
+    }))
+  );
+  const aviationEntities = useOsintStore((s) =>
+    domain === 'AIR' ? s.entitiesByLayer.aviation : EMPTY_LIST
+  );
+  const maritimeEntities = useOsintStore((s) =>
+    domain === 'SEA' ? s.entitiesByLayer.maritime : EMPTY_LIST
+  );
+  const satelliteEntities = useOsintStore((s) =>
+    domain === 'SAT' ? s.entitiesByLayer.satellites : EMPTY_LIST
+  );
 
   const aviationFilter = useOsintStore((s) => s.filters.aviationFilter);
   const satelliteOriginFilter = useOsintStore((s) => s.filters.satelliteOriginFilter);
@@ -95,14 +123,8 @@ export function FlightDirectoryPanel() {
   const selectEntity = useOsintStore((s) => s.selectEntity);
   const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
 
-  const [domain, setDomain] = useState<DirectoryDomain>('AIR');
-  const [seaFilter, setSeaFilter] = useState<SeaFilter>('ALL');
-  const [satGroupMode, setSatGroupMode] = useState<SatGroupMode>('ORIGIN');
-  const [search, setSearch] = useState('');
-  const deferredSearch = useDeferredValue(search);
-  const [sortBy, setSortBy] = useState<SortKey>('ALT');
-
   const airCounts = useMemo(() => {
+    if (domain !== 'AIR') return { ALL: 0, FLIGHT: 0, PLANE: 0, MIL: 0, DRONE: 0 };
     let flight = 0;
     let plane = 0;
     let mil = 0;
@@ -120,9 +142,10 @@ export function FlightDirectoryPanel() {
       else flight += 1;
     }
     return { ALL: total, FLIGHT: flight, PLANE: plane, MIL: mil, DRONE: drone };
-  }, [aviationEntities, minAltFt]);
+  }, [aviationEntities, domain, minAltFt]);
 
   const seaCounts = useMemo(() => {
+    if (domain !== 'SEA') return { ALL: 0, CARGO: 0, TANKER: 0, MIL: 0 };
     let cargo = 0;
     let tanker = 0;
     let mil = 0;
@@ -133,7 +156,7 @@ export function FlightDirectoryPanel() {
       else cargo += 1;
     }
     return { ALL: maritimeEntities.length, CARGO: cargo, TANKER: tanker, MIL: mil };
-  }, [maritimeEntities]);
+  }, [domain, maritimeEntities]);
 
   const satCounts = useMemo(() => {
     const counts: Record<string, number> = {
@@ -146,6 +169,7 @@ export function FlightDirectoryPanel() {
       SPACEX: 0,
       OTHER: 0,
     };
+    if (domain !== 'SAT') return counts;
     for (const s of satelliteEntities) {
       const code = (s.metadata.originCode as string | undefined) ?? 'OTHER';
       if (code in counts) counts[code] += 1;
@@ -153,10 +177,10 @@ export function FlightDirectoryPanel() {
       if (/^STARLINK/i.test(s.callsign)) counts.SPACEX += 1;
     }
     return counts;
-  }, [satelliteEntities]);
+  }, [domain, satelliteEntities]);
 
   const filteredItems = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     const list: TrackedEntity[] = [];
 
     if (domain === 'AIR') {
@@ -231,7 +255,7 @@ export function FlightDirectoryPanel() {
   }, [
     aviationEntities,
     aviationFilter,
-    deferredSearch,
+    debouncedSearch,
     domain,
     maritimeEntities,
     minAltFt,
@@ -331,9 +355,9 @@ export function FlightDirectoryPanel() {
       <div className="grid grid-cols-3 gap-1 font-mono-tac text-[9px]">
         {(
           [
-            { id: 'AIR', label: `AIR (${aviationEntities.length.toLocaleString()})`, color: '#38BDF8' },
-            { id: 'SEA', label: `SEA (${maritimeEntities.length.toLocaleString()})`, color: '#00D084' },
-            { id: 'SAT', label: `SAT (${satelliteEntities.length.toLocaleString()})`, color: '#A855F7' },
+            { id: 'AIR', label: `AIR (${domainCounts.air.toLocaleString()})`, color: '#38BDF8' },
+            { id: 'SEA', label: `SEA (${domainCounts.sea.toLocaleString()})`, color: '#00D084' },
+            { id: 'SAT', label: `SAT (${domainCounts.sat.toLocaleString()})`, color: '#A855F7' },
           ] as const
         ).map((tab) => {
           const active = domain === tab.id;
@@ -750,4 +774,4 @@ export function FlightDirectoryPanel() {
       )}
     </div>
   );
-}
+});
