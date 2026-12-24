@@ -4,6 +4,7 @@ import { destinationPoint } from '../../utils/geo';
 import { fetchWithTimeout, type FeedAdapter, type FeedFetchResult } from './types';
 
 export type AircraftRole = 'CIVIL' | 'MIL' | 'DRONE';
+export type AviationKind = 'FLIGHT' | 'PLANE';
 
 const OPENSKY_PROXY_URL = '/api/opensky/states/all?extended=1';
 const OPENSKY_AUTH_URL =
@@ -155,6 +156,56 @@ function classifyAircraftRole(params: {
   }
 
   return 'CIVIL';
+}
+
+const AIRLINE_CALLSIGN_RE = /^[A-Z]{3}\d{1,4}[A-Z]{0,2}$/;
+const TAIL_REG_PREFIX_RE = /^(ICAO-|N\d|C-[FG]|G-[A-Z]|D-[A-Z]|F-[A-Z]|VH-[A-Z]|VT-[A-Z]|HB-[A-Z]|JA\d|B-\d)/i;
+const GA_CATEGORY_CODES = new Set(['A1', 'A7', 'B1', 'B2', 'B4']);
+
+/**
+ * Differentiates an airborne target between an active commercial/operator FLIGHT
+ * (operating under an ICAO/IATA flight number/route) vs an individual PLANE
+ * (private/GA/unscheduled aircraft operating under a tail registration or hex address).
+ */
+export function classifyAviationKind(params: {
+  callsign: string;
+  registration?: string;
+  flightIata?: string;
+  flightIcao?: string;
+  adsbCategory?: string;
+  openSkyCategory?: number | null;
+}): AviationKind {
+  if (params.flightIata || params.flightIcao) return 'FLIGHT';
+
+  const cs = params.callsign.toUpperCase().trim();
+  if (!cs || TAIL_REG_PREFIX_RE.test(cs)) return 'PLANE';
+
+  const regClean = (params.registration ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const csClean = cs.replace(/[^A-Z0-9]/g, '');
+  if (regClean && csClean === regClean) return 'PLANE';
+
+  if (AIRLINE_CALLSIGN_RE.test(cs)) return 'FLIGHT';
+
+  const isGaCat =
+    (params.adsbCategory && GA_CATEGORY_CODES.has(params.adsbCategory)) ||
+    params.openSkyCategory === 2 ||
+    params.openSkyCategory === 8 ||
+    params.openSkyCategory === 9;
+  if (isGaCat) return 'PLANE';
+
+  // Heavy / Large airliner emitter categories without tail-reg match
+  if (
+    params.adsbCategory === 'A3' ||
+    params.adsbCategory === 'A4' ||
+    params.adsbCategory === 'A5' ||
+    params.openSkyCategory === 4 ||
+    params.openSkyCategory === 5 ||
+    params.openSkyCategory === 6
+  ) {
+    return 'FLIGHT';
+  }
+
+  return 'PLANE';
 }
 
 interface AdsbAircraftRaw {
@@ -447,6 +498,7 @@ function mergeIntoLivePool(params: {
     const heading = Math.round(s[10] ?? 0);
     const openSkyCategory = typeof s[17] === 'number' ? s[17] : null;
     const role = classifyAircraftRole({ hex, callsign, openSkyCategory });
+    const aviationKind = classifyAviationKind({ callsign, openSkyCategory });
 
     const classification: EntityClassification =
       role === 'DRONE' ? 'GOV' : role === 'MIL' ? 'MIL' : 'CIVIL';
@@ -487,6 +539,7 @@ function mergeIntoLivePool(params: {
         icao24: hex,
         originCountry: s[2],
         aircraftRole: role,
+        aviationKind,
         categoryCode: openSkyCategory ?? undefined,
         baroAltitudeM: altM,
         verticalRateMs: s[11] ?? 0,
@@ -518,6 +571,13 @@ function mergeIntoLivePool(params: {
         adsbCategory: ac.category,
         fromMilFeed: batch.isMilFeed,
         dbFlags: ac.dbFlags,
+      });
+      const aviationKind = classifyAviationKind({
+        callsign,
+        registration: regTrim || (existing?.metadata.registration as string | undefined),
+        flightIata: existing?.metadata.flightIata as string | undefined,
+        flightIcao: existing?.metadata.flightIcao as string | undefined,
+        adsbCategory: ac.category ?? (existing?.metadata.adsbCategory as string | undefined),
       });
 
       const altFt =
@@ -585,6 +645,7 @@ function mergeIntoLivePool(params: {
           description: ac.desc ?? (existing?.metadata.description as string | undefined),
           operator: ac.ownOp ?? (existing?.metadata.operator as string | undefined),
           aircraftRole: role,
+          aviationKind,
           adsbCategory: ac.category ?? undefined,
           squawk: ac.squawk ?? existing?.metadata.squawk ?? 'N/A',
           baroAltitudeM: altM,
@@ -645,6 +706,12 @@ function mergeIntoLivePool(params: {
         flightIcao: f.flight_icao ?? undefined,
         route,
         aircraftRole: existing?.metadata.aircraftRole ?? 'CIVIL',
+        aviationKind: classifyAviationKind({
+          callsign,
+          registration: f.reg_number ?? (existing?.metadata.registration as string | undefined),
+          flightIata: f.flight_iata ?? undefined,
+          flightIcao: f.flight_icao ?? undefined,
+        }),
         squawk: f.squawk ?? existing?.metadata.squawk ?? 'N/A',
         baroAltitudeM: altM,
         velocityKts: speedKts,

@@ -22,7 +22,8 @@ const AIR_ROLE_OPTIONS: ReadonlyArray<{
   color: string;
 }> = [
   { id: 'ALL', label: 'ALL', color: '#38BDF8' },
-  { id: 'CIVIL', label: 'COMM', color: '#00D084' },
+  { id: 'FLIGHT', label: 'FLIGHT', color: '#00E5FF' },
+  { id: 'PLANE', label: 'PLANE', color: '#2DD4BF' },
   { id: 'MIL', label: 'MIL', color: '#FFB020' },
   { id: 'DRONE', label: 'UAV', color: '#FF4D6D' },
 ];
@@ -49,10 +50,14 @@ const SAT_ORIGIN_OPTIONS: ReadonlyArray<{
   { id: 'OTHER', label: 'OTH', color: '#C084FC' },
 ];
 
-function getAirRoleColor(role: string | undefined): string {
-  if (role === 'MIL') return '#FFB020';
-  if (role === 'DRONE') return '#FF4D6D';
-  return '#38BDF8';
+function getAirBadgeStyle(role: string | undefined, kind: string | undefined): {
+  label: string;
+  color: string;
+} {
+  if (role === 'MIL') return { label: 'MIL', color: '#FFB020' };
+  if (role === 'DRONE') return { label: 'UAV', color: '#FF4D6D' };
+  if (kind === 'PLANE') return { label: 'PLANE', color: '#2DD4BF' };
+  return { label: 'FLIGHT', color: '#00E5FF' };
 }
 
 function getSatOriginColor(code: string | undefined): string {
@@ -98,7 +103,8 @@ export function FlightDirectoryPanel() {
   const [sortBy, setSortBy] = useState<SortKey>('ALT');
 
   const airCounts = useMemo(() => {
-    let civil = 0;
+    let flight = 0;
+    let plane = 0;
     let mil = 0;
     let drone = 0;
     let total = 0;
@@ -107,11 +113,13 @@ export function FlightDirectoryPanel() {
       if (e.altitude * 3.28084 < minAltFt) continue;
       total += 1;
       const role = e.metadata.aircraftRole as string | undefined;
+      const kind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
       if (role === 'MIL') mil += 1;
       else if (role === 'DRONE') drone += 1;
-      else civil += 1;
+      else if (kind === 'PLANE') plane += 1;
+      else flight += 1;
     }
-    return { ALL: total, CIVIL: civil, MIL: mil, DRONE: drone };
+    return { ALL: total, FLIGHT: flight, PLANE: plane, MIL: mil, DRONE: drone };
   }, [aviationEntities, minAltFt]);
 
   const seaCounts = useMemo(() => {
@@ -155,7 +163,9 @@ export function FlightDirectoryPanel() {
       for (const e of aviationEntities) {
         if (e.altitude * 3.28084 < minAltFt) continue;
         const role = (e.metadata.aircraftRole as string | undefined) ?? 'CIVIL';
-        if (aviationFilter === 'CIVIL' && role !== 'CIVIL') continue;
+        const kind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+        if (aviationFilter === 'FLIGHT' && (role !== 'CIVIL' || kind !== 'FLIGHT')) continue;
+        if (aviationFilter === 'PLANE' && (role !== 'CIVIL' || kind !== 'PLANE')) continue;
         if (aviationFilter === 'MIL' && role !== 'MIL') continue;
         if (aviationFilter === 'DRONE' && role !== 'DRONE') continue;
 
@@ -350,25 +360,36 @@ export function FlightDirectoryPanel() {
 
       {/* Domain-Specific Category Filter Pills */}
       {domain === 'AIR' && (
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {AIR_ROLE_OPTIONS.map((opt) => {
             const active = aviationFilter === opt.id;
+            const tip =
+              opt.id === 'FLIGHT'
+                ? 'Commercial / operator flights broadcasting an airline flight number'
+                : opt.id === 'PLANE'
+                  ? 'Private / general aviation planes operating on tail registration or hex'
+                  : opt.id === 'MIL'
+                    ? 'Military aircraft'
+                    : opt.id === 'DRONE'
+                      ? 'Unmanned aerial vehicles / drones'
+                      : 'Show all airborne traffic';
             return (
               <button
                 key={opt.id}
                 type="button"
+                title={tip}
                 onClick={() => {
                   setAviationFilter(opt.id);
                   if (!layers.aviation) setLayer('aviation', true);
                 }}
-                className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${
+                className={`py-1 px-0.5 rounded-[2px] border text-center transition-colors ${
                   active
                     ? 'border-[#2C3E52] bg-white/[0.06]'
                     : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
                 }`}
               >
                 <div
-                  className="font-mono-tac text-[9px] font-semibold tracking-wider"
+                  className="font-mono-tac text-[8.5px] font-semibold tracking-wide"
                   style={{ color: active ? opt.color : undefined }}
                 >
                   {opt.label}
@@ -622,8 +643,10 @@ export function FlightDirectoryPanel() {
 
             if (domain === 'AIR') {
               const role = (item.metadata.aircraftRole as string | undefined) ?? 'CIVIL';
-              const roleColor = getAirRoleColor(role);
+              const kind = (item.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+              const badge = getAirBadgeStyle(role, kind);
               const metaLine = [
+                kind === 'PLANE' ? 'Private / Tail Reg' : 'Scheduled / Flight #',
                 item.metadata.aircraftType as string | undefined,
                 item.metadata.registration as string | undefined,
                 (item.metadata.originCountry as string | undefined) || item.subtitle,
@@ -648,7 +671,7 @@ export function FlightDirectoryPanel() {
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span
                         className="w-1.5 h-1.5 rounded-[1px] shrink-0"
-                        style={{ backgroundColor: roleColor }}
+                        style={{ backgroundColor: badge.color }}
                       />
                       <span className="text-[#D8E2EC] group-hover:text-[#38BDF8] font-semibold truncate">
                         {item.callsign}
@@ -656,12 +679,12 @@ export function FlightDirectoryPanel() {
                       <span
                         className="text-[8px] px-1 py-0 rounded-[2px] border shrink-0"
                         style={{
-                          color: roleColor,
-                          borderColor: `${roleColor}44`,
-                          backgroundColor: `${roleColor}12`,
+                          color: badge.color,
+                          borderColor: `${badge.color}44`,
+                          backgroundColor: `${badge.color}12`,
                         }}
                       >
-                        {role === 'CIVIL' ? 'COMM' : role}
+                        {badge.label}
                       </span>
                     </span>
                     <span className="text-[9px] text-[#8FA1B5] tabular-nums shrink-0">

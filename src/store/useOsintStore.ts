@@ -19,7 +19,7 @@ import type {
 
 export type InspectorTab = 'inspector' | 'feed' | 'air' | 'cams' | 'vehicle' | 'recon';
 
-export type AviationRoleFilter = 'ALL' | 'CIVIL' | 'MIL' | 'DRONE';
+export type AviationRoleFilter = 'ALL' | 'FLIGHT' | 'PLANE' | 'MIL' | 'DRONE';
 
 export type SatelliteOriginFilter = string;
 

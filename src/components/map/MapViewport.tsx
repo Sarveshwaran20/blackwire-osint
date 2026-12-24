@@ -494,7 +494,12 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
         ['!=', ['get', 'aircraftRole'], 'DRONE'],
       ],
       layout: {
-        'icon-image': 'icon-aircraft',
+        'icon-image': [
+          'case',
+          ['==', ['get', 'aviationKind'], 'PLANE'],
+          'icon-plane',
+          'icon-aircraft',
+        ],
         'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.32, 4.5, 0.5],
         'icon-rotate': ['get', 'heading'],
         'icon-rotation-alignment': 'map',
@@ -521,7 +526,12 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
         ['!=', ['get', 'aircraftRole'], 'DRONE'],
       ],
       layout: {
-        'icon-image': 'icon-aircraft',
+        'icon-image': [
+          'case',
+          ['==', ['get', 'aviationKind'], 'PLANE'],
+          'icon-plane',
+          'icon-aircraft',
+        ],
         'icon-size': ['interpolate', ['linear'], ['zoom'], 4.5, 0.5, 8, 0.88],
         'icon-rotate': ['get', 'heading'],
         'icon-rotation-alignment': 'map',
@@ -760,7 +770,13 @@ export function MapViewport() {
         if (lid === 'aviation') {
           if (e.altitude * 3.28084 < filters.minAviationAltFt) continue;
           const role = e.metadata.aircraftRole as string | undefined;
-          if (filters.aviationFilter === 'CIVIL' && role !== 'CIVIL') continue;
+          const kind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+          if (filters.aviationFilter === 'FLIGHT' && (role !== 'CIVIL' || kind !== 'FLIGHT')) {
+            continue;
+          }
+          if (filters.aviationFilter === 'PLANE' && (role !== 'CIVIL' || kind !== 'PLANE')) {
+            continue;
+          }
           if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
           if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
         }
@@ -1504,6 +1520,7 @@ export function MapViewport() {
       }
 
       const role = e.metadata.aircraftRole as string | undefined;
+      const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
       const originCode = (e.metadata.originCode as string | undefined) ?? 'OTHER';
       entityFeatures.push({
         type: 'Feature',
@@ -1513,6 +1530,7 @@ export function MapViewport() {
           callsign: e.callsign,
           classification: e.classification,
           aircraftRole: role ?? 'CIVIL',
+          aviationKind,
           originCode,
           severity: e.severity,
           heading: e.heading,
@@ -1544,7 +1562,9 @@ export function MapViewport() {
                     ? '#FF4D6D'
                     : e.classification === 'MIL' || e.classification === 'GOV'
                       ? '#FFB020'
-                      : '#00E5FF',
+                      : aviationKind === 'PLANE'
+                        ? '#2DD4BF'
+                        : '#00E5FF',
             },
             geometry: {
               type: 'LineString',

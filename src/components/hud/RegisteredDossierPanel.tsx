@@ -201,28 +201,72 @@ export function RegisteredDossierPanel({ entity }: Props) {
     );
   }
 
-  // Aviation ICAO24 Registry + Route Record
+  // Aviation ICAO24 Registry + Flight vs Plane Differentiator
   const regTail = aircraftReg?.registration || (entity.metadata.registration as string | undefined);
   const mfg = aircraftReg?.manufacturer;
   const model = aircraftReg?.aircraftModel || (entity.metadata.description as string | undefined);
   const typeCode = aircraftReg?.icaoTypeCode || (entity.metadata.aircraftType as string | undefined);
   const owner = aircraftReg?.registeredOwners || (entity.metadata.operator as string | undefined);
+  const role = (entity.metadata.aircraftRole as string | undefined) ?? 'CIVIL';
+  const aviationKind =
+    aircraftReg?.routeCode || entity.metadata.flightIata || entity.metadata.flightIcao
+      ? 'FLIGHT'
+      : ((entity.metadata.aviationKind as string | undefined) ?? 'PLANE');
+  const isFlight = role === 'CIVIL' && aviationKind === 'FLIGHT';
 
   return (
     <div className="border border-[#18212C] rounded-[2px] bg-[#06090D] p-2.5 space-y-1.5 font-mono-tac text-[9px]">
       <div className="flex items-center justify-between border-b border-[#18212C] pb-1">
         <span className="flex items-center gap-1.5 text-[#38BDF8]">
           {loading ? <FileCheck2 className="w-3 h-3 animate-pulse" /> : <Plane className="w-3 h-3" />}
-          <span>AIRCRAFT REGISTRY</span>
+          <span>FLIGHT VS. PLANE DOSSIER</span>
         </span>
         <span className="text-[#64768A]">
           {loading ? 'QUERYING HEXDB...' : aircraftReg?.source ?? 'ADS-B'}
         </span>
       </div>
 
+      {/* Flight vs Plane Operational Differentiator */}
+      <div className="grid grid-cols-2 gap-1 pb-1.5 border-b border-[#18212C]/80">
+        <div
+          className={`p-1.5 rounded-[2px] border ${
+            isFlight || role === 'MIL'
+              ? 'border-[#00E5FF]/35 bg-[#00E5FF]/[0.06]'
+              : 'border-[#18212C] bg-[#090D12]'
+          }`}
+        >
+          <div className="text-[7.5px] text-[#64768A]">FLIGHT (MISSION)</div>
+          <div
+            className="text-[9.5px] font-semibold truncate"
+            style={{ color: isFlight ? '#00E5FF' : role === 'MIL' ? '#FFB020' : '#64768A' }}
+          >
+            {isFlight
+              ? `${entity.callsign}${aircraftReg?.routeCode ? ` · ${aircraftReg.routeCode}` : ''}`
+              : role === 'MIL' || role === 'DRONE'
+                ? `${entity.callsign} (${role})`
+                : 'None (Tail-Reg Only)'}
+          </div>
+        </div>
+        <div
+          className={`p-1.5 rounded-[2px] border ${
+            !isFlight && role === 'CIVIL'
+              ? 'border-[#2DD4BF]/40 bg-[#2DD4BF]/[0.07]'
+              : 'border-[#18212C] bg-[#090D12]'
+          }`}
+        >
+          <div className="text-[7.5px] text-[#64768A]">PLANE (AIRFRAME)</div>
+          <div className="text-[9.5px] font-semibold text-[#2DD4BF] truncate">
+            {regTail || `HEX ${icao24.toUpperCase()}`}
+            {typeCode ? ` · ${typeCode}` : ''}
+          </div>
+        </div>
+      </div>
+
       {!loading && !regTail && !mfg && !model && !owner && !aircraftReg?.routeCode ? (
         <div className="text-[8.5px] text-[#64768A]">
-          ICAO24 {icao24.toUpperCase()} · No public owner record indexed in HexDB/adsb.fi.
+          ICAO24 {icao24.toUpperCase()} · Operating as{' '}
+          {isFlight ? 'Commercial Flight' : role === 'CIVIL' ? 'Individual Plane' : role}. No public
+          owner record indexed in HexDB/adsb.fi.
         </div>
       ) : (
         <div className="space-y-1">

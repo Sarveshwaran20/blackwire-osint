@@ -39,6 +39,39 @@ function drawAircraftIcon(color: string, glowColor: string): HTMLCanvasElement {
   return canvas;
 }
 
+function drawLightPlaneIcon(color: string, glowColor: string): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(48);
+  ctx.translate(24, 24);
+  ctx.shadowColor = glowColor;
+  ctx.shadowBlur = 5;
+  ctx.fillStyle = color;
+
+  // Straight-wing general aviation / private plane silhouette pointing North (0 deg)
+  ctx.beginPath();
+  ctx.moveTo(0, -17);
+  ctx.lineTo(2.4, -10);
+  ctx.lineTo(2.4, -4);
+  ctx.lineTo(17, -3);
+  ctx.lineTo(17, 2);
+  ctx.lineTo(2.2, 2);
+  ctx.lineTo(1.8, 11);
+  ctx.lineTo(7, 13);
+  ctx.lineTo(7, 16);
+  ctx.lineTo(0, 15);
+  ctx.lineTo(-7, 16);
+  ctx.lineTo(-7, 13);
+  ctx.lineTo(-1.8, 11);
+  ctx.lineTo(-2.2, 2);
+  ctx.lineTo(-17, 2);
+  ctx.lineTo(-17, -3);
+  ctx.lineTo(-2.4, -4);
+  ctx.lineTo(-2.4, -10);
+  ctx.closePath();
+  ctx.fill();
+
+  return canvas;
+}
+
 function drawDroneIcon(color: string, glowColor: string): HTMLCanvasElement {
   const [canvas, ctx] = makeCanvas(48);
   ctx.translate(24, 24);
@@ -234,6 +267,11 @@ export function registerTacticalMapIcons(map: maplibregl.Map) {
     map,
     'icon-aircraft',
     drawAircraftIcon('#00E5FF', 'rgba(0, 229, 255, 0.75)')
+  );
+  registerCanvasImage(
+    map,
+    'icon-plane',
+    drawLightPlaneIcon('#2DD4BF', 'rgba(45, 212, 191, 0.75)')
   );
   registerCanvasImage(
     map,

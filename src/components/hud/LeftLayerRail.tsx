@@ -272,16 +272,27 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
 
           <div>
             <div className="flex justify-between font-mono-tac text-[9px] mb-1">
-              <span className="text-[#64768A]">AIRCRAFT FILTER</span>
+              <span className="text-[#64768A]">FLIGHT / PLANE</span>
               <span className="text-[#38BDF8]">{filters.aviationFilter}</span>
             </div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-5 gap-1">
               {(
                 [
-                  { id: 'ALL', label: 'ALL', color: '#38BDF8' },
-                  { id: 'CIVIL', label: 'COMM', color: '#00D084' },
-                  { id: 'MIL', label: 'MIL', color: '#FFB020' },
-                  { id: 'DRONE', label: 'UAV', color: '#FF4D6D' },
+                  { id: 'ALL', label: 'ALL', color: '#38BDF8', tip: 'Show all aircraft & flights' },
+                  {
+                    id: 'FLIGHT',
+                    label: 'FLT',
+                    color: '#00E5FF',
+                    tip: 'Commercial / Operator Flights (airline flight callsign)',
+                  },
+                  {
+                    id: 'PLANE',
+                    label: 'PLN',
+                    color: '#2DD4BF',
+                    tip: 'Individual / Private GA Planes (tail registration / no flight #)',
+                  },
+                  { id: 'MIL', label: 'MIL', color: '#FFB020', tip: 'Military aircraft' },
+                  { id: 'DRONE', label: 'UAV', color: '#FF4D6D', tip: 'Unmanned drones / UAV' },
                 ] as const
               ).map((opt) => {
                 const active = filters.aviationFilter === opt.id;
@@ -290,6 +301,7 @@ export const LeftLayerRail = memo(function LeftLayerRail() {
                     key={opt.id}
                     type="button"
                     onClick={() => setAviationFilter(opt.id)}
+                    title={opt.tip}
                     className={`py-1 rounded-[2px] border font-mono-tac text-[8px] text-center transition-colors ${
                       active
                         ? 'border-[#2C3E52] bg-[#06090D]'

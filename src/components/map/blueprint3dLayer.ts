@@ -265,6 +265,10 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
         r = 1.0;
         g = 0.69;
         b = 0.13;
+      } else if (ac.metadata.aviationKind === 'PLANE') {
+        r = 0.18;
+        g = 0.83;
+        b = 0.75;
       }
 
       const stemAlpha = isSelected ? 0.95 : role === 'CIVIL' ? 0.28 : 0.62;

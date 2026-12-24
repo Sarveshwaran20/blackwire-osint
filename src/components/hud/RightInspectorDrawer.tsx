@@ -385,7 +385,28 @@ export function RightInspectorDrawer() {
                     {selectedEntity.subtitle}
                   </div>
 
-                  <div className="flex items-center gap-1.5 font-mono-tac text-[9px]">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono-tac text-[9px]">
+                    {selectedEntity.layer === 'aviation' && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-[2px] border bg-[#06090D] ${
+                          selectedEntity.metadata.aircraftRole === 'DRONE'
+                            ? 'border-[#FF4D6D]/40 text-[#FF4D6D]'
+                            : selectedEntity.metadata.aircraftRole === 'MIL'
+                              ? 'border-[#FFB020]/40 text-[#FFB020]'
+                              : selectedEntity.metadata.aviationKind === 'PLANE'
+                                ? 'border-[#2DD4BF]/40 text-[#2DD4BF]'
+                                : 'border-[#00E5FF]/40 text-[#00E5FF]'
+                        }`}
+                      >
+                        {selectedEntity.metadata.aircraftRole === 'DRONE'
+                          ? 'UAV / DRONE'
+                          : selectedEntity.metadata.aircraftRole === 'MIL'
+                            ? 'MILITARY'
+                            : selectedEntity.metadata.aviationKind === 'PLANE'
+                              ? 'PRIVATE PLANE'
+                              : 'COMMERCIAL FLIGHT'}
+                      </span>
+                    )}
                     <span className="px-1.5 py-0.5 rounded-[2px] border border-[#18212C] bg-[#06090D] text-[#8FA1B5]">
                       {selectedEntity.classification}
                     </span>
