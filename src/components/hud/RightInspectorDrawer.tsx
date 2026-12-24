@@ -31,7 +31,9 @@ import {
   toMGRSGridRef,
 } from '../../utils/coordinates';
 import { haversineDistanceKm } from '../../utils/geo';
+import { LocalWeatherStrip } from './LocalWeatherStrip';
 import { ProximityRadarPanel } from './ProximityRadarPanel';
+import { SatellitePassPanel } from './SatellitePassPanel';
 import { WatchZoneMonitor } from './WatchZoneMonitor';
 
 const OpticalCameraViewer = lazy(() =>
@@ -527,6 +529,7 @@ export function RightInspectorDrawer() {
                 )}
 
                 {/* Clean Flat Telemetry Table */}
+                <LocalWeatherStrip lat={selectedEntity.lat} lon={selectedEntity.lon} />
                 <div className="border border-[#18212C] rounded-[2px] bg-[#06090D] divide-y divide-[#18212C]/80 font-mono-tac text-[10px]">
                   <div className="px-2.5 py-1.5 flex justify-between gap-2">
                     <span className="text-[#64768A] text-[9px]">WGS84</span>
@@ -714,6 +717,11 @@ export function RightInspectorDrawer() {
 
                 {/* Proximity Radar & Overhead Satellites */}
                 <ProximityRadarPanel target={selectedEntity} />
+                <SatellitePassPanel
+                  observerLat={selectedEntity.lat}
+                  observerLon={selectedEntity.lon}
+                  observerLabel={selectedEntity.callsign.slice(0, 10)}
+                />
 
                 {/* Raw Payload */}
                 <div className="border border-[#18212C] rounded-[2px] bg-[#06090D]">

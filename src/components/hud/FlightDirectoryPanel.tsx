@@ -6,6 +6,7 @@ import {
   useOsintStore,
 } from '../../store/useOsintStore';
 import type { TrackedEntity } from '../../types/osint';
+import { SatellitePassPanel } from './SatellitePassPanel';
 
 type DirectoryDomain = 'AIR' | 'SEA' | 'SAT';
 type SeaFilter = 'ALL' | 'CARGO' | 'TANKER' | 'MIL';
@@ -83,6 +84,7 @@ export function FlightDirectoryPanel() {
   const layers = useOsintStore((s) => s.layers);
   const setLayer = useOsintStore((s) => s.setLayer);
   const show3D = useOsintStore((s) => s.show3D);
+  const viewport = useOsintStore((s) => s.viewport);
   const flyTo = useOsintStore((s) => s.flyTo);
   const selectEntity = useOsintStore((s) => s.selectEntity);
   const selectedEntityId = useOsintStore((s) => s.selectedEntityId);
@@ -470,6 +472,12 @@ export function FlightDirectoryPanel() {
               ))}
             </div>
           </div>
+
+          <SatellitePassPanel
+            observerLat={viewport.lat}
+            observerLon={viewport.lon}
+            observerLabel="VIEWPORT"
+          />
         </div>
       )}
 
