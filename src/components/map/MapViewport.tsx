@@ -832,6 +832,7 @@ export function MapViewport() {
   const activeLayersRef = useRef<string[]>([]);
   const blueprint3dRef = useRef<Blueprint3dLayerController | null>(null);
   const [styleReadyTick, setStyleReadyTick] = useState(0);
+  const [vecZoomTier, setVecZoomTier] = useState<0 | 1 | 2>(0);
 
   const projection = useOsintStore((s) => s.projection);
   const showTerminator = useOsintStore((s) => s.showTerminator);
@@ -1010,10 +1011,18 @@ export function MapViewport() {
     }, 5500);
 
     let mouseRaf = 0;
-    let latestPoint: { x: number; y: number; lat: number; lon: number } | null = null;
+    let latestPoint: { x: number; y: number; lat: number; lon: number; onCanvas: boolean } | null =
+      null;
+    const canvasEl = map.getCanvas();
 
     map.on('mousemove', (e) => {
-      latestPoint = { x: e.point.x, y: e.point.y, lat: e.lngLat.lat, lon: e.lngLat.lng };
+      latestPoint = {
+        x: e.point.x,
+        y: e.point.y,
+        lat: e.lngLat.lat,
+        lon: e.lngLat.lng,
+        onCanvas: e.originalEvent.target === canvasEl,
+      };
       if (mouseRaf) return;
       mouseRaf = window.requestAnimationFrame(() => {
         mouseRaf = 0;
@@ -1023,7 +1032,7 @@ export function MapViewport() {
           lon: latestPoint.lon,
         });
 
-        if (!styleReadyRef.current || map.isMoving()) return;
+        if (!latestPoint.onCanvas || !styleReadyRef.current || map.isMoving()) return;
         const stNow = useOsintStore.getState();
         if (stNow.measureMode || stNow.watchZoneDrawRadiusKm !== null) {
           map.getCanvas().style.cursor = 'crosshair';
@@ -1046,10 +1055,12 @@ export function MapViewport() {
 
     map.on('moveend', () => {
       const c = map.getCenter();
+      const z = map.getZoom();
+      setVecZoomTier(z >= 5.2 ? 2 : z >= 4.5 ? 1 : 0);
       useOsintStore.getState().setViewport({
         lat: c.lat,
         lon: c.lng,
-        zoom: map.getZoom(),
+        zoom: z,
         pitch: map.getPitch(),
         bearing: map.getBearing(),
       });
@@ -1678,9 +1689,8 @@ export function MapViewport() {
     const trailFeatures: GeoJSON.Feature[] = [];
     const vectorFeatures: GeoJSON.Feature[] = [];
 
-    const zoom = map.getZoom();
-    const showCivilAirVec = zoom >= 5.2;
-    const showCivilSeaVec = zoom >= 4.5;
+    const showCivilAirVec = vecZoomTier >= 2;
+    const showCivilSeaVec = vecZoomTier >= 1;
     let shownSatOrbits = 0;
 
     for (let i = 0; i < visibleMovingEntities.length; i++) {
@@ -1795,6 +1805,7 @@ export function MapViewport() {
     visibleMovingEntities,
     selectedEntityId,
     showTrails,
+    vecZoomTier,
     filters.satelliteOriginFilter,
     styleReadyTick,
   ]);
@@ -1813,12 +1824,12 @@ export function MapViewport() {
     let selectedEntity: TrackedEntity | undefined;
     if (selectedEntityId.startsWith('cam-')) {
       selectedEntity = visibleCameras.find((c) => c.id === selectedEntityId);
-    } else if (
-      selectedEntityId.startsWith('ac-') ||
-      selectedEntityId.startsWith('sat-') ||
-      selectedEntityId.startsWith('ais-')
-    ) {
-      selectedEntity = visibleMovingEntities.find((e) => e.id === selectedEntityId);
+    } else if (selectedEntityId.startsWith('ac-')) {
+      selectedEntity = visibleAviation.find((e) => e.id === selectedEntityId);
+    } else if (selectedEntityId.startsWith('sat-')) {
+      selectedEntity = visibleSatellites.find((e) => e.id === selectedEntityId);
+    } else if (selectedEntityId.startsWith('ais-')) {
+      selectedEntity = visibleMaritime.find((e) => e.id === selectedEntityId);
     } else {
       selectedEntity =
         visibleStaticEntities.find((e) => e.id === selectedEntityId) ??

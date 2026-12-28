@@ -37,6 +37,11 @@ export interface VehicleTrack {
 export interface TrackerState {
   bgLuma: Float32Array | null;
   prevLuma: Float32Array | null;
+  scratchLuma: Float32Array | null;
+  scratchFg: Uint8Array | null;
+  scratchClosed: Uint8Array | null;
+  scratchVisited: Uint8Array | null;
+  scratchStack: Int32Array | null;
   nextConfirmId: number;
   candSeq: number;
   tracks: VehicleTrack[];
@@ -46,6 +51,11 @@ export function createTrackerState(): TrackerState {
   return {
     bgLuma: null,
     prevLuma: null,
+    scratchLuma: null,
+    scratchFg: null,
+    scratchClosed: null,
+    scratchVisited: null,
+    scratchStack: null,
     nextConfirmId: 1,
     candSeq: 1,
     tracks: [],
@@ -95,7 +105,14 @@ export function updateVehicleTracks(
   now: number
 ): VehicleTrack[] {
   const n = width * height;
-  const luma = new Float32Array(n);
+  if (!state.scratchLuma || state.scratchLuma.length !== n) {
+    state.scratchLuma = new Float32Array(n);
+    state.scratchFg = new Uint8Array(n);
+    state.scratchClosed = new Uint8Array(n);
+    state.scratchVisited = new Uint8Array(n);
+    state.scratchStack = new Int32Array(n);
+  }
+  const luma = state.scratchLuma;
   for (let i = 0; i < n; i++) {
     const p = i * 4;
     luma[i] = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
@@ -104,11 +121,12 @@ export function updateVehicleTracks(
   // First frame warms background + previous luma
   if (!state.bgLuma || !state.prevLuma || state.bgLuma.length !== n) {
     state.bgLuma = new Float32Array(luma);
-    state.prevLuma = luma;
+    state.prevLuma = new Float32Array(luma);
     return state.tracks;
   }
 
-  const fg = new Uint8Array(n);
+  const fg = state.scratchFg!;
+  fg.fill(0);
   const topCut = Math.floor(height * 0.14);
   const botCut = Math.floor(height * 0.91);
   let activePixelCount = 0;
@@ -138,16 +156,19 @@ export function updateVehicleTracks(
     }
   }
 
+  // Swap pooled luma buffers instead of allocating Float32Array every frame
+  state.scratchLuma = state.prevLuma;
   state.prevLuma = luma;
 
   // Reject sudden auto-exposure / camera-cut global flashes (>35% pixels changing)
   if (activePixelCount > n * 0.35) {
-    state.bgLuma = new Float32Array(luma);
+    state.bgLuma.set(luma);
     return state.tracks;
   }
 
   // 3x3 morphological closing/dilation to keep car silhouettes solid
-  const closed = new Uint8Array(n);
+  const closed = state.scratchClosed!;
+  closed.fill(0);
   for (let y = topCut; y < botCut; y++) {
     const rowOff = y * width;
     for (let x = 1; x < width - 1; x++) {
@@ -165,8 +186,9 @@ export function updateVehicleTracks(
   }
 
   // Connected-component flood-fill
-  const visited = new Uint8Array(n);
-  const stack = new Int32Array(n);
+  const visited = state.scratchVisited!;
+  visited.fill(0);
+  const stack = state.scratchStack!;
   const blobs: RawBlob[] = [];
   const minArea = Math.max(12, Math.floor(n * 0.00042));
   const maxArea = Math.floor(n * 0.22);
@@ -202,13 +224,25 @@ export function updateVehicleTracks(
         if (cy < minY) minY = cy;
         if (cy > maxY) maxY = cy;
 
-        const nb = [cur - 1, cur + 1, cur - width, cur + width];
-        for (let k = 0; k < 4; k++) {
-          const ni = nb[k];
-          if (ni >= 0 && ni < n && closed[ni] && !visited[ni]) {
-            visited[ni] = 1;
-            stack[sp++] = ni;
-          }
+        const n1 = cur - 1;
+        if (n1 >= 0 && closed[n1] && !visited[n1]) {
+          visited[n1] = 1;
+          stack[sp++] = n1;
+        }
+        const n2 = cur + 1;
+        if (n2 < n && closed[n2] && !visited[n2]) {
+          visited[n2] = 1;
+          stack[sp++] = n2;
+        }
+        const n3 = cur - width;
+        if (n3 >= 0 && closed[n3] && !visited[n3]) {
+          visited[n3] = 1;
+          stack[sp++] = n3;
+        }
+        const n4 = cur + width;
+        if (n4 < n && closed[n4] && !visited[n4]) {
+          visited[n4] = 1;
+          stack[sp++] = n4;
         }
       }
 

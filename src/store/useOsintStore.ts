@@ -213,6 +213,12 @@ interface OsintStore {
   // Feed health
   feedHealth: Record<FeedKey, FeedHealth>;
   updateFeedHealth: (key: FeedKey, patch: Partial<FeedHealth>) => void;
+  batchUpdateFeeds: (params: {
+    layers?: Partial<Record<LayerId, TrackedEntity[]>>;
+    health?: Partial<Record<FeedKey, Partial<FeedHealth>>>;
+    events?: OsintEvent[];
+    pushSnap?: boolean;
+  }) => void;
 
   // Snapshot buffer playback
   snapshots: TelemetrySnapshot[];
@@ -596,6 +602,43 @@ export const useOsintStore = create<OsintStore>((set, get) => ({
         [key]: { ...s.feedHealth[key], ...patch },
       },
     })),
+  batchUpdateFeeds: ({ layers: layerUpdates, health: healthUpdates, events, pushSnap }) =>
+    set((s) => {
+      let nextEntities = s.entitiesByLayer;
+      if (layerUpdates) {
+        for (const [k, items] of Object.entries(layerUpdates) as Array<[LayerId, TrackedEntity[]]>) {
+          if (items && nextEntities[k] !== items) {
+            if (nextEntities === s.entitiesByLayer) nextEntities = { ...s.entitiesByLayer };
+            nextEntities[k] = items;
+          }
+        }
+      }
+
+      let nextHealth = s.feedHealth;
+      if (healthUpdates) {
+        nextHealth = { ...s.feedHealth };
+        for (const [k, patch] of Object.entries(healthUpdates) as Array<
+          [FeedKey, Partial<FeedHealth>]
+        >) {
+          if (patch) nextHealth[k] = { ...nextHealth[k], ...patch };
+        }
+      }
+
+      let nextSnaps = s.snapshots;
+      if (pushSnap && s.playbackIndex === null) {
+        nextSnaps = [
+          ...s.snapshots,
+          { timestamp: Date.now(), entities: { ...nextEntities } },
+        ].slice(-12);
+      }
+
+      return {
+        entitiesByLayer: nextEntities,
+        feedHealth: nextHealth,
+        events: events ?? s.events,
+        snapshots: nextSnaps,
+      };
+    }),
 
   snapshots: [],
   pushSnapshot: () => {

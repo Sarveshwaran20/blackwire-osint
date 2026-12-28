@@ -158,72 +158,64 @@ export function useFeedEngine() {
         current.entitiesByLayer.cyber !== osintRes.items ||
         current.entitiesByLayer.seismic !== seisRes.items ||
         current.entitiesByLayer.aviation !== avRes.items;
-      if (current.entitiesByLayer.seismic !== seisRes.items) {
-        current.setLayerEntities('seismic', seisRes.items);
-      }
-      if (current.entitiesByLayer.satellites !== satRes.items) {
-        current.setLayerEntities('satellites', satRes.items);
-      }
-      if (current.entitiesByLayer.aviation !== avRes.items) {
-        current.setLayerEntities('aviation', avRes.items);
-      }
-      if (current.entitiesByLayer.maritime !== marRes.items) {
-        current.setLayerEntities('maritime', marRes.items);
-      }
-      if (current.entitiesByLayer.cyber !== osintRes.items) {
-        current.setLayerEntities('cyber', osintRes.items);
-      }
-      if (current.entitiesByLayer.cameras !== camRes.items) {
-        current.setLayerEntities('cameras', camRes.items);
-      }
-      if (eventsNeedUpdate) {
-        current.setEvents(
-          buildOsintTickerEvents(osintRes.items, seisRes.items, avRes.items)
-        );
-      }
-
       const now = Date.now();
-      current.updateFeedHealth('seismic', {
-        status: seisRes.source,
-        latencyMs: seisRes.latencyMs,
-        lastUpdated: now,
-        entityCount: seisRes.items.length,
-        message: seisRes.message,
-      });
-      current.updateFeedHealth('satellites', {
-        status: satRes.source,
-        latencyMs: satRes.latencyMs,
-        lastUpdated: now,
-        entityCount: satRes.items.length,
-        message: satRes.message,
-      });
-      current.updateFeedHealth('aviation', {
-        status: avRes.source,
-        latencyMs: avRes.latencyMs,
-        lastUpdated: now,
-        entityCount: avRes.items.length,
-        message: avRes.message,
-      });
-      current.updateFeedHealth('maritime', {
-        status: marRes.source,
-        latencyMs: marRes.latencyMs,
-        lastUpdated: now,
-        entityCount: marRes.items.length,
-        message: marRes.message,
-      });
-      current.updateFeedHealth('osint', {
-        status: osintRes.source,
-        latencyMs: osintRes.latencyMs,
-        lastUpdated: now,
-        entityCount: osintRes.items.length,
-        message: osintRes.message,
-      });
-      current.updateFeedHealth('cameras', {
-        status: camRes.source,
-        latencyMs: camRes.latencyMs,
-        lastUpdated: now,
-        entityCount: camRes.items.length,
-        message: camRes.message,
+
+      current.batchUpdateFeeds({
+        layers: {
+          seismic: seisRes.items,
+          satellites: satRes.items,
+          aviation: avRes.items,
+          maritime: marRes.items,
+          cyber: osintRes.items,
+          cameras: camRes.items,
+        },
+        events: eventsNeedUpdate
+          ? buildOsintTickerEvents(osintRes.items, seisRes.items, avRes.items)
+          : undefined,
+        health: {
+          seismic: {
+            status: seisRes.source,
+            latencyMs: seisRes.latencyMs,
+            lastUpdated: now,
+            entityCount: seisRes.items.length,
+            message: seisRes.message,
+          },
+          satellites: {
+            status: satRes.source,
+            latencyMs: satRes.latencyMs,
+            lastUpdated: now,
+            entityCount: satRes.items.length,
+            message: satRes.message,
+          },
+          aviation: {
+            status: avRes.source,
+            latencyMs: avRes.latencyMs,
+            lastUpdated: now,
+            entityCount: avRes.items.length,
+            message: avRes.message,
+          },
+          maritime: {
+            status: marRes.source,
+            latencyMs: marRes.latencyMs,
+            lastUpdated: now,
+            entityCount: marRes.items.length,
+            message: marRes.message,
+          },
+          osint: {
+            status: osintRes.source,
+            latencyMs: osintRes.latencyMs,
+            lastUpdated: now,
+            entityCount: osintRes.items.length,
+            message: osintRes.message,
+          },
+          cameras: {
+            status: camRes.source,
+            latencyMs: camRes.latencyMs,
+            lastUpdated: now,
+            entityCount: camRes.items.length,
+            message: camRes.message,
+          },
+        },
       });
     }
 
@@ -238,24 +230,27 @@ export function useFeedEngine() {
       if (s.playbackIndex !== null) return;
 
       tickCount++;
+      const layerPatch: Partial<Record<'satellites' | 'aviation' | 'maritime', TrackedEntity[]>> = {};
+
       // Only propagate kinematic layers that are actively visible; pace global-zoom air/sea updates
       if (s.layers.satellites) {
         const nextSat = propagateSatellitesAt(new Date());
         if (nextSat.length > 0 || s.entitiesByLayer.satellites.length > 0) {
-          s.setLayerEntities('satellites', nextSat);
+          layerPatch.satellites = nextSat;
         }
       }
       const runAirTick = s.viewport.zoom >= 4.2 || tickCount % 2 === 0;
       if (s.layers.aviation && runAirTick && s.entitiesByLayer.aviation.length > 0) {
         const dtAir = s.viewport.zoom >= 4.2 ? 4.0 : 8.0;
-        s.setLayerEntities('aviation', advanceAviationFleet(s.entitiesByLayer.aviation, dtAir));
+        layerPatch.aviation = advanceAviationFleet(s.entitiesByLayer.aviation, dtAir);
       }
       if (s.layers.maritime && tickCount % 4 === 0 && s.entitiesByLayer.maritime.length > 0) {
-        s.setLayerEntities('maritime', advanceMaritimeFleet(s.entitiesByLayer.maritime, 16.0));
+        layerPatch.maritime = advanceMaritimeFleet(s.entitiesByLayer.maritime, 16.0);
       }
 
-      if (tickCount % 3 === 0) {
-        s.pushSnapshot();
+      const pushSnap = tickCount % 3 === 0;
+      if (Object.keys(layerPatch).length > 0 || pushSnap) {
+        s.batchUpdateFeeds({ layers: layerPatch, pushSnap });
       }
     }, 4000);
 

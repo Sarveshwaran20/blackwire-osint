@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from 'recharts';
 import type { SparklinePoint } from '../../types/osint';
 
@@ -5,7 +6,7 @@ interface Props {
   data: SparklinePoint[];
 }
 
-export function TargetSparkline({ data }: Props) {
+export const TargetSparkline = memo(function TargetSparkline({ data }: Props) {
   return (
     <div className="h-14 w-full">
       <ResponsiveContainer width="100%" height="100%">
@@ -38,4 +39,4 @@ export function TargetSparkline({ data }: Props) {
       </ResponsiveContainer>
     </div>
   );
-}
+});
