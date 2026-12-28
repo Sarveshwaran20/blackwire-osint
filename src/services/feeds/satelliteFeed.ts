@@ -566,7 +566,7 @@ async function fetchTleApiQuery(queryString: string): Promise<TleRecord[]> {
 
   return (
     (await tryUrl(`${DIRECT_TLE_API_BASE}${queryString}`)) ??
-    (await tryUrl(`${PROXY_TLE_API_BASE}${queryString}`)) ??
+    (import.meta.env.DEV ? await tryUrl(`${PROXY_TLE_API_BASE}${queryString}`) : null) ??
     []
   );
 }

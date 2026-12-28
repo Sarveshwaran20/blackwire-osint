@@ -31,8 +31,8 @@ async function fetchDigitrafficJson<T>(
     }
   };
 
-  // Try CORS-open Digitraffic directly first (works even without Vite proxy restart), fallback to Vite proxy
-  return (await attempt(directUrl)) ?? (await attempt(proxyUrl));
+  // Try CORS-open Digitraffic directly first, fallback to Vite dev proxy only in dev mode
+  return (await attempt(directUrl)) ?? (import.meta.env.DEV ? await attempt(proxyUrl) : null);
 }
 
 interface DigitrafficLocFeature {

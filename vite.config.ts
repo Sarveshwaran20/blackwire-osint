@@ -63,7 +63,8 @@ const ADSB_PROXIES: Record<string, ProxyOptions> = {
   '/api/feodo': quietProxy('https://feodotracker.abuse.ch/downloads', /^\/api\/feodo/),
 };
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  base: command === 'serve' ? '/' : './',
   plugins: [react(), tailwindcss()],
   server: {
     proxy: ADSB_PROXIES,
@@ -91,4 +92,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

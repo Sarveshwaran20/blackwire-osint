@@ -16,12 +16,18 @@ export function decodeEmergencySquawk(
   return null;
 }
 
-const OPENSKY_PROXY_URL = '/api/opensky/states/all?extended=1';
-const OPENSKY_AUTH_URL =
-  '/api/opensky-auth/auth/realms/opensky-network/protocol/openid-connect/token';
-const ADSB_LOL_BASE = '/api/adsb-lol';
-const ADSB_FI_BASE = '/api/adsb-fi';
-const AIRLABS_FLIGHTS_URL = '/api/airlabs/flights';
+const IS_DEV = import.meta.env.DEV;
+const OPENSKY_PROXY_URL = IS_DEV
+  ? '/api/opensky/states/all?extended=1'
+  : 'https://opensky-network.org/api/states/all?extended=1';
+const OPENSKY_AUTH_URL = IS_DEV
+  ? '/api/opensky-auth/auth/realms/opensky-network/protocol/openid-connect/token'
+  : 'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token';
+const ADSB_LOL_BASE = IS_DEV ? '/api/adsb-lol' : 'https://api.adsb.lol/v2';
+const ADSB_FI_BASE = IS_DEV ? '/api/adsb-fi' : 'https://opendata.adsb.fi/api/v2';
+const AIRLABS_FLIGHTS_URL = IS_DEV
+  ? '/api/airlabs/flights'
+  : 'https://airlabs.co/api/v9/flights';
 
 // Global aviation sectors queried sequentially on adsb.fi (spaced ~1.1s apart to avoid 429 rate limits)
 // preserving adsb.lol's strict 500/day quota for MIL & LADD tracks.

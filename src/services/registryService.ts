@@ -50,6 +50,12 @@ export interface SatelliteRegistryRecord {
   source: string;
 }
 
+const IS_DEV = import.meta.env.DEV;
+const METAR_BASE = IS_DEV ? '/api/metar' : 'https://aviationweather.gov/api/data';
+const HEXDB_BASE = IS_DEV ? '/api/hexdb' : 'https://hexdb.io/api/v1';
+const ADSB_FI_BASE = IS_DEV ? '/api/adsb-fi' : 'https://opendata.adsb.fi/api/v2';
+const SATNOGS_BASE = IS_DEV ? '/api/satnogs' : 'https://db.satnogs.org/api';
+
 const aircraftCache = new Map<string, AircraftRegistryRecord>();
 const airportCache = new Map<string, AirportMeta | null>();
 const metarCache = new Map<string, { fetchedAt: number; data: AirportMetarRecord | null }>();
@@ -200,7 +206,7 @@ export async function fetchAirportMetars(icaos: string[]): Promise<Record<string
   }
 
   if (missing.length > 0) {
-    const url = `/api/metar/metar?ids=${encodeURIComponent(missing.join(','))}&format=json`;
+    const url = `${METAR_BASE}/metar?ids=${encodeURIComponent(missing.join(','))}&format=json`;
     const rows = await fetchJsonChecked<
       Array<{
         icaoId?: string;
@@ -257,7 +263,7 @@ export async function fetchAirportMeta(icao: string): Promise<AirportMeta | null
     region_name?: string;
     latitude?: number;
     longitude?: number;
-  }>(`/api/hexdb/airport/icao/${encodeURIComponent(code)}`, 5000);
+  }>(`${HEXDB_BASE}/airport/icao/${encodeURIComponent(code)}`, 5000);
 
   if (!data || !data.airport) {
     airportCache.set(code, null);
@@ -310,12 +316,12 @@ export async function fetchAircraftRegistry(
     Type?: string;
     RegisteredOwners?: string;
     OperatorFlagCode?: string;
-  }>(`/api/hexdb/aircraft/${encodeURIComponent(hex)}`, 6000);
+  }>(`${HEXDB_BASE}/aircraft/${encodeURIComponent(hex)}`, 6000);
 
   const routePromise =
     cs && !cs.startsWith('ICAO-')
       ? fetchJsonChecked<{ route?: string }>(
-          `/api/hexdb/route/icao/${encodeURIComponent(cs)}`,
+          `${HEXDB_BASE}/route/icao/${encodeURIComponent(cs)}`,
           5000
         )
       : Promise.resolve(null);
@@ -335,7 +341,7 @@ export async function fetchAircraftRegistry(
     const fiData = await fetchJsonChecked<{
       aircraft?: Array<{ r?: string; t?: string; desc?: string; ownOp?: string }>;
       ac?: Array<{ r?: string; t?: string; desc?: string; ownOp?: string }>;
-    }>(`/api/adsb-fi/hex/${encodeURIComponent(hex)}`, 5000);
+    }>(`${ADSB_FI_BASE}/hex/${encodeURIComponent(hex)}`, 5000);
     const fiAc = (fiData?.aircraft ?? fiData?.ac ?? [])[0];
     if (fiAc) {
       reg = reg || fiAc.r?.trim() || undefined;
@@ -409,7 +415,7 @@ export async function fetchSatelliteRegistry(
       website?: string;
       telemetries?: unknown[];
     }>
-  >(`/api/satnogs/satellites/?norad_cat_id=${encodeURIComponent(id)}&format=json`, 6500);
+  >(`${SATNOGS_BASE}/satellites/?norad_cat_id=${encodeURIComponent(id)}&format=json`, 6500);
 
   const item = Array.isArray(satnogsList) ? satnogsList[0] : undefined;
 

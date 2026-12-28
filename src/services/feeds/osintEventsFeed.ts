@@ -256,9 +256,13 @@ export const osintEventsFeedAdapter: FeedAdapter<TrackedEntity> = {
     const started = performance.now();
     const liveItems: TrackedEntity[] = [];
 
+    const feodoUrl = import.meta.env.DEV
+      ? '/api/feodo/ipblocklist_recommended.json'
+      : 'https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.json';
+
     const [swpcRes, feodoRes] = await Promise.all([
       fetchWithTimeout('https://services.swpc.noaa.gov/products/alerts.json', 6000).catch(() => null),
-      fetchWithTimeout('/api/feodo/ipblocklist_recommended.json', 6000).catch(() => null),
+      fetchWithTimeout(feodoUrl, 6000).catch(() => null),
     ]);
 
     // 1. Live NOAA Space Weather Prediction Center Alerts (Solar / Geomagnetic / HF Comms)

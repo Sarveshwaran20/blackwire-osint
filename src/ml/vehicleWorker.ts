@@ -32,20 +32,21 @@ interface WorkerRequest {
   id: number;
   chw: Float32Array;
   modelsUrl: string;
+  baseUrl?: string;
 }
 
-ort.env.wasm.wasmPaths = {
-  wasm: new URL('/ort/ort-wasm-simd-threaded.wasm', self.location.origin).href,
-};
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.simd = true;
 
 let sessionPromise: Promise<ort.InferenceSession> | null = null;
 let bundlePromise: Promise<VehicleModelsBundle> | null = null;
 
-function getSession(): Promise<ort.InferenceSession> {
+function getSession(baseUrl: string): Promise<ort.InferenceSession> {
   if (!sessionPromise) {
-    const modelUrl = new URL('/models/mobilenetv2_q.onnx', self.location.origin).href;
+    ort.env.wasm.wasmPaths = {
+      wasm: new URL('ort/ort-wasm-simd-threaded.wasm', baseUrl).href,
+    };
+    const modelUrl = new URL('models/mobilenetv2_q.onnx', baseUrl).href;
     sessionPromise = ort.InferenceSession.create(modelUrl, {
       executionProviders: ['wasm'],
       graphOptimizationLevel: 'all',
@@ -54,9 +55,9 @@ function getSession(): Promise<ort.InferenceSession> {
   return sessionPromise;
 }
 
-function getBundle(modelsUrl: string): Promise<VehicleModelsBundle> {
+function getBundle(modelsUrl: string, baseUrl: string): Promise<VehicleModelsBundle> {
   if (!bundlePromise) {
-    const absUrl = new URL(modelsUrl, self.location.origin).href;
+    const absUrl = new URL(modelsUrl, baseUrl).href;
     bundlePromise = fetch(absUrl).then(async (res) => {
       if (!res.ok) throw new Error(`Failed to load vehicle models (${res.status})`);
       return (await res.json()) as VehicleModelsBundle;
@@ -140,10 +141,14 @@ function runVehicleMlp(model: SerializedVehicleModel, rawEmbedding: Float32Array
 }
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
-  const { id, chw, modelsUrl } = ev.data;
+  const { id, chw, modelsUrl, baseUrl } = ev.data;
+  const resolvedBase = baseUrl || `${self.location.origin}/`;
   const t0 = performance.now();
   try {
-    const [bundle, session] = await Promise.all([getBundle(modelsUrl), getSession()]);
+    const [bundle, session] = await Promise.all([
+      getBundle(modelsUrl, resolvedBase),
+      getSession(resolvedBase),
+    ]);
     const inputName = session.inputNames[0] ?? 'pixel_values';
     const outputName = session.outputNames[0] ?? 'logits';
 

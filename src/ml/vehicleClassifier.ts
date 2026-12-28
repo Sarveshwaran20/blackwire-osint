@@ -183,8 +183,10 @@ export async function classifyVehicleImageSource(
   const worker = getWorker();
   const id = nextReqId++;
 
+  const baseUrl = new URL(import.meta.env.BASE_URL, window.location.href).href;
+
   return new Promise<VehicleClassificationResult>((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    worker.postMessage({ id, chw, modelsUrl: vehicleModelsUrl }, [chw.buffer]);
+    worker.postMessage({ id, chw, modelsUrl: vehicleModelsUrl, baseUrl }, [chw.buffer]);
   });
 }

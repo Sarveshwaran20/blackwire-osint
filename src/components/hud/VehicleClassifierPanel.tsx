@@ -17,13 +17,20 @@ interface ValidationSample {
 
 const HF_SAMPLES = sampleManifest as ValidationSample[];
 
+function withBaseUrl(path: string): string {
+  return `${import.meta.env.BASE_URL}${path.replace(/^\//, '')}`;
+}
+
 export function VehicleClassifierPanel() {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
 
   const [bundleMeta, setBundleMeta] = useState<VehicleModelsBundle | null>(null);
-  const [selectedUrl, setSelectedUrl] = useState<string>(HF_SAMPLES[1]?.path ?? HF_SAMPLES[0]?.path ?? '');
+  const [selectedUrl, setSelectedUrl] = useState<string>(() => {
+    const raw = HF_SAMPLES[1]?.path ?? HF_SAMPLES[0]?.path ?? '';
+    return raw ? withBaseUrl(raw) : '';
+  });
   const [selectedTitle, setSelectedTitle] = useState<string>(
     HF_SAMPLES[1]?.trueLabel ?? HF_SAMPLES[0]?.trueLabel ?? 'Vehicle Sample'
   );
@@ -71,7 +78,7 @@ export function VehicleClassifierPanel() {
       objectUrlRef.current = null;
     }
     setIsCustomUpload(false);
-    setSelectedUrl(s.path);
+    setSelectedUrl(withBaseUrl(s.path));
     setSelectedTitle(s.trueLabel);
     setSelectedDataset(s.dataset);
     setResult(null);
@@ -295,7 +302,8 @@ export function VehicleClassifierPanel() {
 
         <div className="grid grid-cols-2 gap-1.5">
           {HF_SAMPLES.map((sample) => {
-            const active = !isCustomUpload && selectedUrl === sample.path;
+            const sampleSrc = withBaseUrl(sample.path);
+            const active = !isCustomUpload && selectedUrl === sampleSrc;
             return (
               <button
                 key={sample.id}
@@ -309,7 +317,7 @@ export function VehicleClassifierPanel() {
               >
                 <div className="h-16 bg-[#020408] overflow-hidden">
                   <img
-                    src={sample.path}
+                    src={sampleSrc}
                     alt={sample.trueLabel}
                     className="w-full h-full object-cover"
                   />
