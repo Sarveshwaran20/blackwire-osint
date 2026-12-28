@@ -72,7 +72,7 @@ export const TopCommandBar = memo(function TopCommandBar() {
 
   if (!hudVisible) {
     return (
-      <div className="fixed top-2.5 right-2.5 z-30 pointer-events-auto">
+      <div className="fixed top-2.5 right-2.5 z-30 pointer-events-auto flex items-center gap-2.5 hud-panel px-2.5 py-1 rounded-[2px] font-mono-tac text-[10px]">
         <button
           type="button"
           onClick={() => {
@@ -87,7 +87,7 @@ export const TopCommandBar = memo(function TopCommandBar() {
             });
           }}
           title="Export Mission Intelligence SITREP (.md)"
-          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#38BDF8] flex items-center gap-1 transition-colors"
+          className="text-[#8FA1B5] hover:text-[#38BDF8] flex items-center gap-1 transition-colors"
         >
           <FileDown className="w-3 h-3" />
           <span className="hidden lg:inline">SITREP</span>
@@ -117,7 +117,7 @@ export const TopCommandBar = memo(function TopCommandBar() {
           type="button"
           onClick={toggleHudVisible}
           title="Restore Console HUD (H)"
-          className="hud-panel px-2.5 py-1 rounded-[2px] flex items-center gap-1.5 text-[10px] font-mono-tac text-[#D8E2EC] hover:border-[#2C3E52]"
+          className="pl-2.5 border-l border-[#18212C] flex items-center gap-1.5 text-[#D8E2EC] hover:text-[#00D084] transition-colors"
         >
           <Eye className="w-3 h-3 text-[#00D084]" />
           <span>HUD [H]</span>

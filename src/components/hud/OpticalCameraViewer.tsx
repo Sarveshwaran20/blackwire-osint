@@ -157,7 +157,7 @@ export const OpticalCameraViewer = memo(function OpticalCameraViewer({ entity }:
     } else {
       setMediaError(true);
     }
-  }, [cam?.hlsUrl, expanded]);
+  }, [cam?.hlsUrl, clearCameraOffline, entity.id, expanded, markCameraOffline]);
 
   const classifyTrack = useCallback(async (track: VehicleTrack) => {
     const video = videoRef.current;
@@ -222,7 +222,7 @@ export const OpticalCameraViewer = memo(function OpticalCameraViewer({ entity }:
     const scanFrame = async () => {
       if (cancelled || !overlay || !workCanvasRef.current) return;
       const video = videoRef.current;
-      if (!video || video.readyState < 2 || video.paused) return;
+      if (!video || video.readyState < 2 || video.paused || video.videoWidth === 0) return;
       if (video.currentTime === lastVideoTime) return;
       lastVideoTime = video.currentTime;
 

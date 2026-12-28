@@ -424,7 +424,7 @@ function ensureOverlaySourcesAndLayers(map: maplibregl.Map) {
     });
   }
 
-  if (!map.getLayer('flight-route-labels')) {
+  if (map.getStyle()?.glyphs && !map.getLayer('flight-route-labels')) {
     map.addLayer({
       id: 'flight-route-labels',
       type: 'symbol',
@@ -986,18 +986,11 @@ export function MapViewport() {
 
     map.on('style.load', onStyleReady);
 
-    map.on('error', (ev) => {
+    map.on('error', () => {
       if (!fallbackAppliedRef.current && !styleReadyRef.current) {
         fallbackAppliedRef.current = true;
         useOsintStore.getState().setBasemapHealthy(false);
         map.setStyle(FALLBACK_DARK_STYLE);
-      } else if (ev?.error && String(ev.error).includes('Failed to fetch')) {
-        // Graceful fallback if tiles fail completely
-        if (!fallbackAppliedRef.current) {
-          fallbackAppliedRef.current = true;
-          useOsintStore.getState().setBasemapHealthy(false);
-          map.setStyle(FALLBACK_DARK_STYLE);
-        }
       }
     });
 
