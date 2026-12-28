@@ -1,10 +1,56 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, FileDown, Grid2X2, KeyRound, Search } from 'lucide-react';
+import { Eye, EyeOff, FileDown, Grid2X2, KeyRound, Palette, Search } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { useOsintStore } from '../../store/useOsintStore';
+import {
+  fetchPlanetaryKpIndex,
+  type PlanetaryKpTelemetry,
+} from '../../services/weatherService';
+import { UI_THEME_ORDER, useOsintStore } from '../../store/useOsintStore';
 import { formatLocalTime, formatZuluTime } from '../../utils/coordinates';
 import { exportMissionSitrep } from '../../utils/sitrepExport';
 import { BrandMark } from './BrandMark';
+
+const PlanetaryKpStrip = memo(function PlanetaryKpStrip({
+  onOpenFeed,
+}: {
+  onOpenFeed: () => void;
+}) {
+  const [kp, setKp] = useState<PlanetaryKpTelemetry | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const pull = () => {
+      void fetchPlanetaryKpIndex().then((res) => {
+        if (active && res) setKp(res);
+      });
+    };
+    pull();
+    const id = window.setInterval(pull, 10 * 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  if (!kp) return null;
+
+  const color =
+    kp.kp >= 5 ? 'text-[#FF3B5C]' : kp.kp >= 4 ? 'text-[#FFB020]' : 'text-[#00D084]';
+
+  return (
+    <button
+      type="button"
+      onClick={onOpenFeed}
+      title={`NOAA SWPC Planetary K-Index: Kp ${kp.kp.toFixed(2)} (${kp.gScale}) · ${kp.stationCount} stations (${kp.timeTag}Z)`}
+      className="hidden xl:flex items-center gap-1.5 pl-2.5 border-l border-[#18212C] hover:text-[#D8E2EC] transition-colors"
+    >
+      <span className="text-[#64768A]">KP</span>
+      <span className={`${color} font-medium tabular-nums`}>
+        {kp.kp.toFixed(1)}·{kp.gScale}
+      </span>
+    </button>
+  );
+});
 
 const LiveClocks = memo(function LiveClocks() {
   const [now, setNow] = useState(() => new Date());
@@ -50,6 +96,10 @@ export const TopCommandBar = memo(function TopCommandBar() {
   const toggleMatrixOpen = useOsintStore((s) => s.toggleMatrixOpen);
   const setSourcesModalOpen = useOsintStore((s) => s.setSourcesModalOpen);
   const playbackIndex = useOsintStore((s) => s.playbackIndex);
+  const uiTheme = useOsintStore((s) => s.uiTheme);
+  const cycleUiTheme = useOsintStore((s) => s.cycleUiTheme);
+  const activeThemeLabel =
+    UI_THEME_ORDER.find((t) => t.id === uiTheme)?.label ?? 'COBALT';
 
   const activeCount = useMemo(() => {
     let count = 0;
@@ -198,6 +248,18 @@ export const TopCommandBar = memo(function TopCommandBar() {
         >
           <span className="text-[#64768A]">ALRT</span>
           <span className="text-[#E59F28] font-medium">{alertCount}</span>
+        </button>
+
+        <PlanetaryKpStrip onOpenFeed={() => setActiveDrawerTab('feed')} />
+
+        <button
+          type="button"
+          onClick={cycleUiTheme}
+          title="Switch Tactical Console Theme (Cobalt / Obsidian / Phosphor / Amber)"
+          className="pl-2.5 border-l border-[#18212C] text-[#8FA1B5] hover:text-[#00E5FF] flex items-center gap-1 transition-colors"
+        >
+          <Palette className="w-3 h-3" />
+          <span className="hidden lg:inline">{activeThemeLabel}</span>
         </button>
 
         <button

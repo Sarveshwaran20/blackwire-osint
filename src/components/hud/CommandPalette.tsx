@@ -17,7 +17,7 @@ import { lookupLiveAircraftGlobal, scanAirspaceSector } from '../../services/fee
 import { searchLiveNoradSatellites } from '../../services/feeds/satelliteFeed';
 import { fetchAirportBriefing } from '../../services/registryService';
 import { runReconLookup, reconResultToEntity } from '../../services/recon/reconService';
-import { useOsintStore } from '../../store/useOsintStore';
+import { UI_THEME_ORDER, useOsintStore } from '../../store/useOsintStore';
 import { parseCoordinateInput } from '../../utils/coordinates';
 import { LAYER_META, REGION_PRESETS, STRATEGIC_LOCATIONS } from '../../utils/constants';
 
@@ -44,6 +44,7 @@ export function CommandPalette() {
   const setLayer = useOsintStore((s) => s.setLayer);
   const setLayerEntities = useOsintStore((s) => s.setLayerEntities);
   const setSatelliteOriginFilter = useOsintStore((s) => s.setSatelliteOriginFilter);
+  const setUiTheme = useOsintStore((s) => s.setUiTheme);
   const setActiveDrawerTab = useOsintStore((s) => s.setActiveDrawerTab);
 
   const [query, setQuery] = useState('');
@@ -294,6 +295,16 @@ export function CommandPalette() {
           setOpen(false);
         },
       })),
+      ...UI_THEME_ORDER.map((t) => ({
+        id: `theme-${t.id}`,
+        group: 'ACTION' as const,
+        title: `Theme: ${t.label}`,
+        subtitle: 'Switch tactical HUD color theme',
+        run: () => {
+          setUiTheme(t.id);
+          setOpen(false);
+        },
+      })),
     ];
 
     const matchedActions = q
@@ -319,6 +330,7 @@ export function CommandPalette() {
     setLayerEntities,
     setOpen,
     setSatelliteOriginFilter,
+    setUiTheme,
     toggleLayer,
     toggleProjection,
     toggleTerminator,

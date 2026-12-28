@@ -25,6 +25,35 @@ export type SatelliteOriginFilter = string;
 
 export type OpMode = 'ALL' | 'AIRSPACE' | 'MARITIME' | 'CYBER';
 
+export type UiThemeId = 'nato-cobalt' | 'blackwire' | 'phosphor' | 'amber-sigint';
+
+export const UI_THEME_ORDER: ReadonlyArray<{ id: UiThemeId; label: string }> = [
+  { id: 'nato-cobalt', label: 'COBALT' },
+  { id: 'blackwire', label: 'OBSIDIAN' },
+  { id: 'phosphor', label: 'PHOSPHOR' },
+  { id: 'amber-sigint', label: 'AMBER' },
+];
+
+const THEME_STORAGE_KEY = 'bw_ui_theme_v1';
+
+function loadInitialTheme(): UiThemeId {
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY) as UiThemeId | null;
+    if (raw && UI_THEME_ORDER.some((t) => t.id === raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'nato-cobalt';
+}
+
+function saveTheme(theme: UiThemeId) {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export interface ActiveFlightRouteAirport {
   icao: string;
   iata?: string;
@@ -103,7 +132,10 @@ function saveWatchZones(items: WatchZone[]) {
 }
 
 interface OsintStore {
-  // Boot & UI visibility
+  // Boot, Theme & UI visibility
+  uiTheme: UiThemeId;
+  setUiTheme: (theme: UiThemeId) => void;
+  cycleUiTheme: () => void;
   bootComplete: boolean;
   setBootComplete: (done: boolean) => void;
   hudVisible: boolean;
@@ -294,6 +326,18 @@ const initialFeedHealth: Record<FeedKey, FeedHealth> = {
 };
 
 export const useOsintStore = create<OsintStore>((set, get) => ({
+  uiTheme: loadInitialTheme(),
+  setUiTheme: (uiTheme) => {
+    saveTheme(uiTheme);
+    set({ uiTheme });
+  },
+  cycleUiTheme: () =>
+    set((s) => {
+      const idx = UI_THEME_ORDER.findIndex((t) => t.id === s.uiTheme);
+      const next = UI_THEME_ORDER[(idx + 1) % UI_THEME_ORDER.length].id;
+      saveTheme(next);
+      return { uiTheme: next };
+    }),
   bootComplete: false,
   setBootComplete: (done) => set({ bootComplete: done }),
   hudVisible: true,

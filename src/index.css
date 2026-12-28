@@ -1,7 +1,8 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
-:root {
+:root,
+:root[data-theme='blackwire'] {
   --bg-obsidian: #06090d;
   --bg-panel: rgba(9, 13, 18, 0.9);
   --bg-panel-solid: #090d12;
@@ -14,9 +15,66 @@
   --status-crit: #e5484d;
   --text-primary: #d8e2ec;
   --text-muted: #64768a;
+  --hud-tick: rgba(56, 189, 248, 0.45);
+  --hud-glow: rgba(0, 0, 0, 0.5);
+  --grid-tint: rgba(100, 118, 138, 0.06);
   --font-sans: 'Space Grotesk', 'Inter', system-ui, sans-serif;
   --font-ui: 'Inter', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+:root[data-theme='nato-cobalt'] {
+  --bg-obsidian: #040a14;
+  --bg-panel: rgba(7, 17, 33, 0.88);
+  --bg-panel-solid: #071121;
+  --bg-elevated: #0c1b33;
+  --border-tactical: #193152;
+  --border-active: #2b548a;
+  --accent-cyan: #00e5ff;
+  --status-nominal: #00ff9c;
+  --status-elev: #ffb020;
+  --status-crit: #ff3b5c;
+  --text-primary: #e6f0fc;
+  --text-muted: #6f8cad;
+  --hud-tick: rgba(0, 229, 255, 0.65);
+  --hud-glow: rgba(0, 18, 42, 0.65);
+  --grid-tint: rgba(0, 229, 255, 0.06);
+}
+
+:root[data-theme='phosphor'] {
+  --bg-obsidian: #030906;
+  --bg-panel: rgba(5, 16, 10, 0.9);
+  --bg-panel-solid: #05100a;
+  --bg-elevated: #0a1c12;
+  --border-tactical: #133622;
+  --border-active: #21633d;
+  --accent-cyan: #34d399;
+  --status-nominal: #00ff9c;
+  --status-elev: #eab308;
+  --status-crit: #f43f5e;
+  --text-primary: #d1fae5;
+  --text-muted: #5b8c72;
+  --hud-tick: rgba(0, 255, 156, 0.62);
+  --hud-glow: rgba(0, 14, 7, 0.65);
+  --grid-tint: rgba(0, 255, 156, 0.06);
+}
+
+:root[data-theme='amber-sigint'] {
+  --bg-obsidian: #090603;
+  --bg-panel: rgba(16, 11, 5, 0.9);
+  --bg-panel-solid: #100b05;
+  --bg-elevated: #1a1208;
+  --border-tactical: #382612;
+  --border-active: #61411e;
+  --accent-cyan: #fbbf24;
+  --status-nominal: #ffb020;
+  --status-elev: #fb923c;
+  --status-crit: #ef4444;
+  --text-primary: #fef3c7;
+  --text-muted: #9a7c52;
+  --hud-tick: rgba(255, 176, 32, 0.65);
+  --hud-glow: rgba(14, 8, 2, 0.68);
+  --grid-tint: rgba(255, 176, 32, 0.055);
 }
 
 * {
@@ -45,20 +103,34 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Matte government / terminal surface — clean hairlines, zero neon bloat */
+/* Matte government / terminal surface — clean hairlines + tactical corner ticks */
 .hud-panel {
   background: var(--bg-panel);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(11px);
+  -webkit-backdrop-filter: blur(11px);
   border: 1px solid var(--border-tactical);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow:
+    0 8px 26px var(--hud-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  background-image:
+    linear-gradient(to right, var(--hud-tick) 6px, transparent 6px),
+    linear-gradient(to bottom, var(--hud-tick) 6px, transparent 6px),
+    linear-gradient(to left, var(--hud-tick) 6px, transparent 6px),
+    linear-gradient(to top, var(--hud-tick) 6px, transparent 6px);
+  background-size: 7px 1px, 1px 7px, 7px 1px, 1px 7px;
+  background-position:
+    top left,
+    top left,
+    bottom right,
+    bottom right;
+  background-repeat: no-repeat;
 }
 
 /* Tactical grid overlay */
 .tactical-grid-overlay {
   background-image:
-    linear-gradient(to right, rgba(100, 118, 138, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(100, 118, 138, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, var(--grid-tint) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-tint) 1px, transparent 1px);
   background-size: 64px 64px;
 }
 
@@ -72,6 +144,18 @@ body,
   );
 }
 
+:root[data-theme='nato-cobalt'] .maplibregl-canvas {
+  filter: brightness(1.04) contrast(1.05) saturate(1.08);
+}
+
+:root[data-theme='phosphor'] .maplibregl-canvas {
+  filter: sepia(0.18) hue-rotate(84deg) saturate(1.22) contrast(1.04);
+}
+
+:root[data-theme='amber-sigint'] .maplibregl-canvas {
+  filter: sepia(0.28) hue-rotate(-14deg) saturate(1.24) contrast(1.06);
+}
+
 /* Minimal hairline scrollbars */
 ::-webkit-scrollbar {
   width: 4px;
@@ -83,12 +167,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1c2734;
+  background: var(--border-active);
   border-radius: 1px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2c3d50;
+  background: var(--accent-cyan);
 }
 
 /* Range input styling */
@@ -96,7 +180,7 @@ input[type='range'].tac-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 3px;
-  background: #18212c;
+  background: var(--border-tactical);
   border-radius: 1px;
   outline: none;
 }
@@ -107,8 +191,8 @@ input[type='range'].tac-slider::-webkit-slider-thumb {
   width: 10px;
   height: 10px;
   border-radius: 1px;
-  background: #d8e2ec;
-  border: 1px solid #06090d;
+  background: var(--text-primary);
+  border: 1px solid var(--bg-obsidian);
   cursor: pointer;
 }
 

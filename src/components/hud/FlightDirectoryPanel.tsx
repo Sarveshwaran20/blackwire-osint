@@ -14,10 +14,70 @@ import type { TrackedEntity } from '../../types/osint';
 const EMPTY_LIST: TrackedEntity[] = [];
 
 type DirectoryDomain = 'AIR' | 'SEA' | 'SAT';
+type AirGroupMode = 'FLAT' | 'COUNTRY' | 'AIRLINE';
 type SeaFilter = 'ALL' | 'CARGO' | 'TANKER' | 'MIL';
 type SeaGroupMode = 'FLAT' | 'FLAG';
 type SatGroupMode = 'ORIGIN' | 'MAKER' | 'FLAT';
 type SortKey = 'ALT' | 'SPD' | 'ID';
+
+const ICAO_AIRLINES: Record<string, string> = {
+  AAL: 'American Airlines',
+  ACA: 'Air Canada',
+  AFR: 'Air France',
+  AIC: 'Air India',
+  ANA: 'All Nippon Airways',
+  ASA: 'Alaska Airlines',
+  BAW: 'British Airways',
+  CCA: 'Air China',
+  CES: 'China Eastern',
+  CPA: 'Cathay Pacific',
+  CSN: 'China Southern',
+  DAL: 'Delta Air Lines',
+  DLH: 'Lufthansa',
+  EIN: 'Aer Lingus',
+  EJA: 'NetJets Aviation',
+  EKW: 'Emirates SkyCargo',
+  ETD: 'Etihad Airways',
+  EZY: 'easyJet',
+  FDX: 'FedEx Express',
+  FIN: 'Finnair',
+  GTI: 'Atlas Air Cargo',
+  IBE: 'Iberia',
+  IGO: 'IndiGo',
+  JAL: 'Japan Airlines',
+  JBU: 'JetBlue',
+  KLM: 'KLM Royal Dutch',
+  KAL: 'Korean Air',
+  NATO: 'NATO Ops',
+  NAX: 'Norwegian Air',
+  QFA: 'Qantas',
+  QTR: 'Qatar Airways',
+  RCH: 'USAF Air Mobility',
+  RRR: 'Royal Air Force',
+  RYR: 'Ryanair',
+  SAS: 'Scandinavian Airlines',
+  SIA: 'Singapore Airlines',
+  SWA: 'Southwest Airlines',
+  SWR: 'Swiss Intl',
+  THY: 'Turkish Airlines',
+  UAE: 'Emirates',
+  UAL: 'United Airlines',
+  UPS: 'UPS Airlines',
+  VIR: 'Virgin Atlantic',
+  VJT: 'VistaJet',
+};
+
+function resolveAirlineName(item: TrackedEntity): string {
+  const explicitOp = item.metadata.operator as string | undefined;
+  if (explicitOp) return explicitOp;
+  const prefix = item.callsign.slice(0, 3).toUpperCase();
+  if (/^[A-Z]{3}\d/.test(item.callsign.toUpperCase()) && ICAO_AIRLINES[prefix]) {
+    return ICAO_AIRLINES[prefix];
+  }
+  return item.metadata.aviationKind === 'PLANE'
+    ? 'Private / General Aviation'
+    : 'Other Operator';
+}
 
 const MAX_VISIBLE_ROWS = 120;
 
@@ -26,12 +86,12 @@ const AIR_ROLE_OPTIONS: ReadonlyArray<{
   label: string;
   color: string;
 }> = [
-  { id: 'ALL', label: 'ALL', color: '#38BDF8' },
-  { id: 'FLIGHT', label: 'FLIGHT', color: '#00E5FF' },
-  { id: 'PLANE', label: 'PLANE', color: '#2DD4BF' },
-  { id: 'MIL', label: 'MIL', color: '#FFB020' },
-  { id: 'DRONE', label: 'UAV', color: '#FF4D6D' },
-];
+    { id: 'ALL', label: 'ALL', color: '#38BDF8' },
+    { id: 'FLIGHT', label: 'FLIGHT', color: '#00E5FF' },
+    { id: 'PLANE', label: 'PLANE', color: '#2DD4BF' },
+    { id: 'MIL', label: 'MIL', color: '#FFB020' },
+    { id: 'DRONE', label: 'UAV', color: '#FF4D6D' },
+  ];
 
 const SEA_OPTIONS: ReadonlyArray<{ id: SeaFilter; label: string; color: string }> = [
   { id: 'ALL', label: 'ALL', color: '#00D084' },
@@ -45,15 +105,15 @@ const SAT_ORIGIN_OPTIONS: ReadonlyArray<{
   label: string;
   color: string;
 }> = [
-  { id: 'ALL', label: 'ALL', color: '#A855F7' },
-  { id: 'US', label: 'US', color: '#38BDF8' },
-  { id: 'CN', label: 'CN', color: '#FF4D6D' },
-  { id: 'EU', label: 'EU', color: '#00D084' },
-  { id: 'RU', label: 'RU', color: '#FFB020' },
-  { id: 'IN', label: 'IN', color: '#FB923C' },
-  { id: 'SPACEX', label: 'SPX', color: '#38BDF8' },
-  { id: 'OTHER', label: 'OTH', color: '#C084FC' },
-];
+    { id: 'ALL', label: 'ALL', color: '#A855F7' },
+    { id: 'US', label: 'US', color: '#38BDF8' },
+    { id: 'CN', label: 'CN', color: '#FF4D6D' },
+    { id: 'EU', label: 'EU', color: '#00D084' },
+    { id: 'RU', label: 'RU', color: '#FFB020' },
+    { id: 'IN', label: 'IN', color: '#FB923C' },
+    { id: 'SPACEX', label: 'SPX', color: '#38BDF8' },
+    { id: 'OTHER', label: 'OTH', color: '#C084FC' },
+  ];
 
 function getAirBadgeStyle(role: string | undefined, kind: string | undefined): {
   label: string;
@@ -84,6 +144,8 @@ function formatFlightLevel(altitudeM: number): string {
 
 export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
   const [domain, setDomain] = useState<DirectoryDomain>('AIR');
+  const [airCountryFilter, setAirCountryFilter] = useState<string>('ALL');
+  const [airGroupMode, setAirGroupMode] = useState<AirGroupMode>('FLAT');
   const [seaFilter, setSeaFilter] = useState<SeaFilter>('ALL');
   const [seaFlagFilter, setSeaFlagFilter] = useState<string>('ALL');
   const [seaGroupMode, setSeaGroupMode] = useState<SeaGroupMode>('FLAT');
@@ -153,6 +215,17 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
     return aviationEntities.filter((e) => Boolean(e.metadata.emergencySquawk));
   }, [aviationEntities, domain]);
 
+  const airCountryOptions = useMemo(() => {
+    if (domain !== 'AIR') return [];
+    const counts = new Map<string, number>();
+    for (const e of aviationEntities) {
+      const c = String(e.metadata.originCountry ?? '').trim();
+      if (!c) continue;
+      counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [aviationEntities, domain]);
+
   const seaCounts = useMemo(() => {
     if (domain !== 'SEA') return { ALL: 0, CARGO: 0, TANKER: 0, MIL: 0 };
     let cargo = 0;
@@ -212,14 +285,19 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
         if (aviationFilter === 'MIL' && role !== 'MIL') continue;
         if (aviationFilter === 'DRONE' && role !== 'DRONE') continue;
 
+        const originCountry = String(e.metadata.originCountry ?? '').trim();
+        if (airCountryFilter !== 'ALL' && originCountry !== airCountryFilter) continue;
+
         if (q) {
+          const airline = resolveAirlineName(e);
           const matches =
             e.callsign.toLowerCase().includes(q) ||
             e.subtitle.toLowerCase().includes(q) ||
+            airline.toLowerCase().includes(q) ||
             String(e.metadata.icao24 ?? '').toLowerCase().includes(q) ||
             String(e.metadata.registration ?? '').toLowerCase().includes(q) ||
             String(e.metadata.aircraftType ?? '').toLowerCase().includes(q) ||
-            String(e.metadata.originCountry ?? '').toLowerCase().includes(q) ||
+            originCountry.toLowerCase().includes(q) ||
             String(e.metadata.squawk ?? '').toLowerCase().includes(q);
           if (!matches) continue;
         }
@@ -276,6 +354,7 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
 
     return list;
   }, [
+    airCountryFilter,
     aviationEntities,
     aviationFilter,
     debouncedSearch,
@@ -288,6 +367,26 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
     seaFlagFilter,
     sortBy,
   ]);
+
+  const groupedAir = useMemo(() => {
+    if (domain !== 'AIR' || airGroupMode === 'FLAT') return null;
+    const groups = new Map<string, TrackedEntity[]>();
+    for (const ac of filteredItems) {
+      const key =
+        airGroupMode === 'COUNTRY'
+          ? String(ac.metadata.originCountry ?? '').trim() || 'ADS-B Regional / Unlisted'
+          : resolveAirlineName(ac);
+      let bucket = groups.get(key);
+      if (!bucket) {
+        bucket = [];
+        groups.set(key, bucket);
+      }
+      bucket.push(ac);
+    }
+    return Array.from(groups.entries()).sort(
+      (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])
+    );
+  }, [airGroupMode, domain, filteredItems]);
 
   const groupedMaritime = useMemo(() => {
     if (domain !== 'SEA' || seaGroupMode === 'FLAT') return null;
@@ -340,6 +439,62 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
       <Satellite className="w-3 h-3 text-[#A855F7]" />
     );
 
+  const renderAirRow = (item: TrackedEntity) => {
+    const selected = selectedEntityId === item.id;
+    const role = (item.metadata.aircraftRole as string | undefined) ?? 'CIVIL';
+    const kind = (item.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
+    const badge = getAirBadgeStyle(role, kind);
+    const airline = resolveAirlineName(item);
+    const metaLine = [
+      airline !== 'Other Operator' ? airline : kind === 'PLANE' ? 'Private / Tail Reg' : 'Scheduled / Flight #',
+      item.metadata.aircraftType as string | undefined,
+      item.metadata.registration as string | undefined,
+      (item.metadata.originCountry as string | undefined) || item.subtitle,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => {
+          if (!layers.aviation) setLayer('aviation', true);
+          flyTo(item.lat, item.lon, 6.4, show3D ? 58 : 24, show3D ? -18 : 0);
+          selectEntity(item.id);
+        }}
+        className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
+          }`}
+      >
+        <div className="flex items-center justify-between gap-2 font-mono-tac text-[10px]">
+          <span className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="w-1.5 h-1.5 rounded-[1px] shrink-0"
+              style={{ backgroundColor: badge.color }}
+            />
+            <span className="text-[#D8E2EC] group-hover:text-[#38BDF8] font-semibold truncate">
+              {item.callsign}
+            </span>
+            <span
+              className="text-[8px] px-1 py-0 rounded-[2px] border shrink-0"
+              style={{
+                color: badge.color,
+                borderColor: `${badge.color}44`,
+                backgroundColor: `${badge.color}12`,
+              }}
+            >
+              {badge.label}
+            </span>
+          </span>
+          <span className="text-[9px] text-[#8FA1B5] tabular-nums shrink-0">
+            {formatFlightLevel(item.altitude)} · {Math.round(item.speed)}kt
+          </span>
+        </div>
+        <div className="text-[9.5px] text-[#64768A] truncate pl-3">{metaLine}</div>
+      </button>
+    );
+  };
+
   const renderSatRow = (item: TrackedEntity) => {
     const selected = selectedEntityId === item.id;
     const originCode = (item.metadata.originCode as string | undefined) ?? 'OTHER';
@@ -355,9 +510,8 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
           flyTo(item.lat, item.lon, 3.6, show3D ? 48 : 16, show3D ? -12 : 0);
           selectEntity(item.id);
         }}
-        className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${
-          selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
-        }`}
+        className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
+          }`}
       >
         <div className="flex items-center justify-between gap-2 font-mono-tac text-[10px]">
           <span className="flex items-center gap-1.5 min-w-0">
@@ -409,9 +563,8 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
           flyTo(item.lat, item.lon, 7.2, show3D ? 48 : 20, show3D ? -15 : 0);
           selectEntity(item.id);
         }}
-        className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${
-          selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
-        }`}
+        className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
+          }`}
       >
         <div className="flex items-center justify-between gap-2 font-mono-tac text-[10px]">
           <span className="flex items-center gap-1.5 min-w-0">
@@ -459,11 +612,10 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
                 setDomain(tab.id);
                 setSortBy(tab.id === 'SEA' ? 'SPD' : 'ALT');
               }}
-              className={`py-1 rounded-[2px] border text-center transition-colors ${
-                active
-                  ? 'border-[#2C3E52] bg-[#06090D]'
-                  : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
-              }`}
+              className={`py-1 rounded-[2px] border text-center transition-colors ${active
+                ? 'border-[#2C3E52] bg-[#06090D]'
+                : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                }`}
               style={{ color: active ? tab.color : undefined }}
             >
               {tab.label}
@@ -508,46 +660,87 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
       )}
 
       {domain === 'AIR' && (
-        <div className="grid grid-cols-5 gap-1">
-          {AIR_ROLE_OPTIONS.map((opt) => {
-            const active = aviationFilter === opt.id;
-            const tip =
-              opt.id === 'FLIGHT'
-                ? 'Commercial / operator flights broadcasting an airline flight number'
-                : opt.id === 'PLANE'
-                  ? 'Private / general aviation planes operating on tail registration or hex'
-                  : opt.id === 'MIL'
-                    ? 'Military aircraft'
-                    : opt.id === 'DRONE'
-                      ? 'Unmanned aerial vehicles / drones'
-                      : 'Show all airborne traffic';
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                title={tip}
-                onClick={() => {
-                  setAviationFilter(opt.id);
-                  if (!layers.aviation) setLayer('aviation', true);
-                }}
-                className={`py-1 px-0.5 rounded-[2px] border text-center transition-colors ${
-                  active
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-5 gap-1">
+            {AIR_ROLE_OPTIONS.map((opt) => {
+              const active = aviationFilter === opt.id;
+              const tip =
+                opt.id === 'FLIGHT'
+                  ? 'Commercial / operator flights broadcasting an airline flight number'
+                  : opt.id === 'PLANE'
+                    ? 'Private / general aviation planes operating on tail registration or hex'
+                    : opt.id === 'MIL'
+                      ? 'Military aircraft'
+                      : opt.id === 'DRONE'
+                        ? 'Unmanned aerial vehicles / drones'
+                        : 'Show all airborne traffic';
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={tip}
+                  onClick={() => {
+                    setAviationFilter(opt.id);
+                    if (!layers.aviation) setLayer('aviation', true);
+                  }}
+                  className={`py-1 px-0.5 rounded-[2px] border text-center transition-colors ${active
                     ? 'border-[#2C3E52] bg-white/[0.06]'
                     : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
-                }`}
-              >
-                <div
-                  className="font-mono-tac text-[8.5px] font-semibold tracking-wide"
-                  style={{ color: active ? opt.color : undefined }}
+                    }`}
                 >
-                  {opt.label}
-                </div>
-                <div className="font-mono-tac text-[8px] text-[#64768A] tabular-nums">
-                  {airCounts[opt.id].toLocaleString()}
-                </div>
-              </button>
-            );
-          })}
+                  <div
+                    className="font-mono-tac text-[8.5px] font-semibold tracking-wide"
+                    style={{ color: active ? opt.color : undefined }}
+                  >
+                    {opt.label}
+                  </div>
+                  <div className="font-mono-tac text-[8px] text-[#64768A] tabular-nums">
+                    {airCounts[opt.id].toLocaleString()}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1">
+            <select
+              value={airCountryFilter}
+              onChange={(e) => {
+                setAirCountryFilter(e.target.value);
+                if (!layers.aviation) setLayer('aviation', true);
+              }}
+              className="flex-1 min-w-0 h-7 px-1.5 rounded-[2px] bg-[#06090D] border border-[#18212C] focus:border-[#38BDF8] font-mono-tac text-[9px] text-[#D8E2EC] focus:outline-none"
+              aria-label="Filter Aircraft by Country"
+            >
+              <option value="ALL">All Registry Countries</option>
+              {airCountryOptions.map(([country, count]) => (
+                <option key={country} value={country}>
+                  {country} ({count})
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center gap-0.5 font-mono-tac text-[7.5px] shrink-0">
+              {(
+                [
+                  { id: 'FLAT', label: 'LIST' },
+                  { id: 'COUNTRY', label: 'CTRY' },
+                  { id: 'AIRLINE', label: 'OP' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setAirGroupMode(m.id)}
+                  title={`Group airspace by ${m.label}`}
+                  className={`px-1.5 py-1 rounded-[2px] border transition-colors ${airGroupMode === m.id
+                    ? 'border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#38BDF8]'
+                    : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                    }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -564,11 +757,10 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
                     setSeaFilter(opt.id);
                     if (!layers.maritime) setLayer('maritime', true);
                   }}
-                  className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${
-                    active
-                      ? 'border-[#2C3E52] bg-white/[0.06]'
-                      : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
-                  }`}
+                  className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${active
+                    ? 'border-[#2C3E52] bg-white/[0.06]'
+                    : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                    }`}
                 >
                   <div
                     className="font-mono-tac text-[8.5px] font-semibold tracking-wider"
@@ -607,11 +799,10 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
                   type="button"
                   onClick={() => setSeaGroupMode(mode)}
                   title={mode === 'FLAG' ? 'Group ships by MMSI Flag State' : 'Flat list'}
-                  className={`px-1.5 py-1 rounded-[2px] border transition-colors ${
-                    seaGroupMode === mode
-                      ? 'border-[#00D084]/50 bg-[#00D084]/15 text-[#00D084]'
-                      : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
-                  }`}
+                  className={`px-1.5 py-1 rounded-[2px] border transition-colors ${seaGroupMode === mode
+                    ? 'border-[#00D084]/50 bg-[#00D084]/15 text-[#00D084]'
+                    : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                    }`}
                 >
                   {mode === 'FLAG' ? 'BY FLAG' : 'FLAT'}
                 </button>
@@ -669,11 +860,10 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
                       setLayerEntities('satellites', items)
                     );
                   }}
-                  className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${
-                    active
-                      ? 'border-[#2C3E52] bg-white/[0.06]'
-                      : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
-                  }`}
+                  className={`py-1 px-1 rounded-[2px] border text-center transition-colors ${active
+                    ? 'border-[#2C3E52] bg-white/[0.06]'
+                    : 'border-[#18212C] text-[#64768A] hover:text-[#D8E2EC]'
+                    }`}
                 >
                   <div
                     className="font-mono-tac text-[8.5px] font-semibold tracking-wider"
@@ -703,11 +893,10 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
                   key={m.id}
                   type="button"
                   onClick={() => setSatGroupMode(m.id)}
-                  className={`px-1.5 py-0.5 rounded-[2px] border transition-colors ${
-                    satGroupMode === m.id
-                      ? 'border-[#A855F7]/60 bg-[#A855F7]/15 text-[#A855F7]'
-                      : 'border-transparent text-[#64768A] hover:text-[#D8E2EC]'
-                  }`}
+                  className={`px-1.5 py-0.5 rounded-[2px] border transition-colors ${satGroupMode === m.id
+                    ? 'border-[#A855F7]/60 bg-[#A855F7]/15 text-[#A855F7]'
+                    : 'border-transparent text-[#64768A] hover:text-[#D8E2EC]'
+                    }`}
                 >
                   {m.label}
                 </button>
@@ -778,11 +967,10 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
                 key={key}
                 type="button"
                 onClick={() => setSortBy(key)}
-                className={`px-1.5 py-0.5 rounded-[2px] border transition-colors ${
-                  sortBy === key
-                    ? 'border-[#2C3E52] bg-white/[0.06] text-[#38BDF8]'
-                    : 'border-transparent text-[#64768A] hover:text-[#D8E2EC]'
-                }`}
+                className={`px-1.5 py-0.5 rounded-[2px] border transition-colors ${sortBy === key
+                  ? 'border-[#2C3E52] bg-white/[0.06] text-[#38BDF8]'
+                  : 'border-transparent text-[#64768A] hover:text-[#D8E2EC]'
+                  }`}
               >
                 {key}
               </button>
@@ -795,6 +983,26 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
       {filteredItems.length === 0 ? (
         <div className="py-8 text-center font-mono-tac text-[10px] text-[#64768A]">
           NO {domain} ASSETS MATCH CURRENT FILTER
+        </div>
+      ) : groupedAir ? (
+        <div className="space-y-2.5">
+          {groupedAir.slice(0, 35).map(([groupTitle, list]) => (
+            <div
+              key={groupTitle}
+              className="border border-[#18212C] rounded-[2px] bg-[#06090D] overflow-hidden"
+            >
+              <div className="px-2 py-1 border-b border-[#18212C] flex items-center justify-between font-mono-tac text-[9px] bg-[#090D12]">
+                <span className="flex items-center gap-1.5 text-[#D8E2EC] font-semibold truncate">
+                  <span className="w-1.5 h-1.5 rounded-[1px] bg-[#38BDF8] shrink-0" />
+                  <span className="truncate">{groupTitle.toUpperCase()}</span>
+                </span>
+                <span className="text-[#8FA1B5] tabular-nums shrink-0">{list.length}</span>
+              </div>
+              <div className="divide-y divide-[#18212C]/70">
+                {list.slice(0, 25).map(renderAirRow)}
+              </div>
+            </div>
+          ))}
         </div>
       ) : groupedMaritime ? (
         <div className="space-y-2.5">
@@ -844,61 +1052,8 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
       ) : (
         <div className="divide-y divide-[#18212C]/80">
           {filteredItems.slice(0, MAX_VISIBLE_ROWS).map((item) => {
-            const selected = selectedEntityId === item.id;
-
             if (domain === 'AIR') {
-              const role = (item.metadata.aircraftRole as string | undefined) ?? 'CIVIL';
-              const kind = (item.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
-              const badge = getAirBadgeStyle(role, kind);
-              const metaLine = [
-                kind === 'PLANE' ? 'Private / Tail Reg' : 'Scheduled / Flight #',
-                item.metadata.aircraftType as string | undefined,
-                item.metadata.registration as string | undefined,
-                (item.metadata.originCountry as string | undefined) || item.subtitle,
-              ]
-                .filter(Boolean)
-                .join(' · ');
-
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (!layers.aviation) setLayer('aviation', true);
-                    flyTo(item.lat, item.lon, 6.4, show3D ? 58 : 24, show3D ? -18 : 0);
-                    selectEntity(item.id);
-                  }}
-                  className={`w-full text-left py-1.5 px-1.5 transition-colors group rounded-[2px] ${
-                    selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 font-mono-tac text-[10px]">
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="w-1.5 h-1.5 rounded-[1px] shrink-0"
-                        style={{ backgroundColor: badge.color }}
-                      />
-                      <span className="text-[#D8E2EC] group-hover:text-[#38BDF8] font-semibold truncate">
-                        {item.callsign}
-                      </span>
-                      <span
-                        className="text-[8px] px-1 py-0 rounded-[2px] border shrink-0"
-                        style={{
-                          color: badge.color,
-                          borderColor: `${badge.color}44`,
-                          backgroundColor: `${badge.color}12`,
-                        }}
-                      >
-                        {badge.label}
-                      </span>
-                    </span>
-                    <span className="text-[9px] text-[#8FA1B5] tabular-nums shrink-0">
-                      {formatFlightLevel(item.altitude)} · {Math.round(item.speed)}kt
-                    </span>
-                  </div>
-                  <div className="text-[9.5px] text-[#64768A] truncate pl-3">{metaLine}</div>
-                </button>
-              );
+              return renderAirRow(item);
             }
 
             if (domain === 'SEA') {
@@ -910,7 +1065,7 @@ export const FlightDirectoryPanel = memo(function FlightDirectoryPanel() {
         </div>
       )}
 
-      {!groupedSatellites && !groupedMaritime && filteredItems.length > MAX_VISIBLE_ROWS && (
+      {!groupedAir && !groupedSatellites && !groupedMaritime && filteredItems.length > MAX_VISIBLE_ROWS && (
         <div className="pt-1 pb-2 text-center font-mono-tac text-[8.5px] text-[#4F6073]">
           SHOWING TOP {MAX_VISIBLE_ROWS} OF {filteredItems.length.toLocaleString()} — USE SEARCH TO NARROW
         </div>

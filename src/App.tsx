@@ -36,6 +36,11 @@ export function App() {
   const showGridOverlay = useOsintStore((s) => s.showGridOverlay);
   const showVignette = useOsintStore((s) => s.showVignette);
   const hudVisible = useOsintStore((s) => s.hudVisible);
+  const uiTheme = useOsintStore((s) => s.uiTheme);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = uiTheme;
+  }, [uiTheme]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

@@ -64,3 +64,59 @@ export async function fetchLocalWeather(
     return null;
   }
 }
+
+export interface PlanetaryKpTelemetry {
+  kp: number;
+  gScale: 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
+  timeTag: string;
+  stationCount: number;
+  fetchedAt: number;
+}
+
+let cachedKp: PlanetaryKpTelemetry | null = null;
+
+export async function fetchPlanetaryKpIndex(): Promise<PlanetaryKpTelemetry | null> {
+  if (cachedKp && Date.now() - cachedKp.fetchedAt < CACHE_TTL_MS) {
+    return cachedKp;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json',
+      6000
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{
+      time_tag?: string;
+      Kp?: number;
+      station_count?: number;
+    }>;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const latest = rows[rows.length - 1];
+    if (typeof latest?.Kp !== 'number') return null;
+
+    const kp = Math.round(latest.Kp * 100) / 100;
+    const gScale: PlanetaryKpTelemetry['gScale'] =
+      kp >= 9
+        ? 'G5'
+        : kp >= 8
+          ? 'G4'
+          : kp >= 7
+            ? 'G3'
+            : kp >= 6
+              ? 'G2'
+              : kp >= 5
+                ? 'G1'
+                : 'G0';
+
+    cachedKp = {
+      kp,
+      gScale,
+      timeTag: latest.time_tag ?? '',
+      stationCount: typeof latest.station_count === 'number' ? latest.station_count : 8,
+      fetchedAt: Date.now(),
+    };
+    return cachedKp;
+  } catch {
+    return null;
+  }
+}
