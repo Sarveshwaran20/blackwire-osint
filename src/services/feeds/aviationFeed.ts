@@ -921,3 +921,81 @@ export const aviationFeedAdapter: FeedAdapter<TrackedEntity> = {
     };
   },
 };
+
+export async function scanAirspaceSector(
+  lat: number,
+  lon: number,
+  distNm = 250
+): Promise<{ items: TrackedEntity[]; scannedCount: number; newlyAdded: number }> {
+  const started = performance.now();
+  const prevSize = liveEntityPool.size;
+  const raw = await fetchJsonSafe(
+    `${ADSB_FI_BASE}/lat/${lat.toFixed(2)}/lon/${lon.toFixed(2)}/dist/${Math.min(250, Math.max(25, Math.round(distNm)))}`,
+    7500
+  );
+  const batch = extractAdsbArray(raw);
+  const items = mergeIntoLivePool({
+    openSkyStates: [],
+    adsbBatches: [{ items: batch, isMilFeed: false, provider: 'adsb.fi SCAN' }],
+    airLabsFlights: [],
+    now: Date.now(),
+  });
+  const summary = buildResultSummary(items, Math.round(performance.now() - started));
+  cachedLiveResult = { timestamp: Date.now(), data: summary };
+  return {
+    items,
+    scannedCount: batch.length,
+    newlyAdded: Math.max(0, liveEntityPool.size - prevSize),
+  };
+}
+
+export async function lookupLiveAircraftGlobal(
+  rawQuery: string
+): Promise<{ match: TrackedEntity | null; items: TrackedEntity[] }> {
+  const q = rawQuery.trim().toUpperCase();
+  if (q.length < 3) {
+    return { match: null, items: Array.from(liveEntityPool.values()) };
+  }
+
+  const started = performance.now();
+  let batches: AdsbBatch[] = [];
+
+  if (/^[0-9A-F]{6}$/.test(q)) {
+    const raw = await fetchJsonSafe(`${ADSB_FI_BASE}/hex/${q.toLowerCase()}`, 6500);
+    batches = [{ items: extractAdsbArray(raw), isMilFeed: false, provider: 'adsb.fi HEX' }];
+  } else {
+    const [csRaw, regRaw] = await Promise.all([
+      fetchJsonSafe(`${ADSB_FI_BASE}/callsign/${encodeURIComponent(q)}`, 6500),
+      fetchJsonSafe(`${ADSB_FI_BASE}/registration/${encodeURIComponent(q)}`, 6500),
+    ]);
+    const csAc = extractAdsbArray(csRaw);
+    const regAc = extractAdsbArray(regRaw);
+    batches = [
+      { items: csAc, isMilFeed: false, provider: 'adsb.fi CALLSIGN' },
+      { items: regAc, isMilFeed: false, provider: 'adsb.fi REG' },
+    ];
+  }
+
+  const firstRaw = batches.flatMap((b) => b.items).find((a) => a.hex && a.lat !== undefined);
+  const items = mergeIntoLivePool({
+    openSkyStates: [],
+    adsbBatches: batches,
+    airLabsFlights: [],
+    now: Date.now(),
+  });
+  const summary = buildResultSummary(items, Math.round(performance.now() - started));
+  cachedLiveResult = { timestamp: Date.now(), data: summary };
+
+  const matchHex = firstRaw?.hex?.toLowerCase().trim();
+  const match =
+    (matchHex ? items.find((e) => e.id === `ac-${matchHex}`) : undefined) ??
+    items.find(
+      (e) =>
+        e.callsign.toUpperCase() === q ||
+        String(e.metadata.registration ?? '').toUpperCase() === q ||
+        String(e.metadata.icao24 ?? '').toUpperCase() === q
+    ) ??
+    null;
+
+  return { match, items };
+}

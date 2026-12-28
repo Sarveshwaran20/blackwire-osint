@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Box,
   Compass,
@@ -12,11 +12,13 @@ import {
   Minus,
   MoonStar,
   Plus,
+  Radar,
   RotateCcw,
   Ruler,
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { scanAirspaceSector } from '../../services/feeds/aviationFeed';
 import { useOsintStore } from '../../store/useOsintStore';
 import { haversineDistanceKm } from '../../utils/geo';
 import { computeBearingDeg } from '../../utils/sitrepExport';
@@ -51,6 +53,33 @@ export const MapCameraControls = memo(function MapCameraControls() {
   const toggleMeasureMode = useOsintStore((s) => s.toggleMeasureMode);
   const measurePoints = useOsintStore((s) => s.measurePoints);
   const clearMeasure = useOsintStore((s) => s.clearMeasure);
+  const [scanningSector, setScanningSector] = useState(false);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+
+  const handleScanSector = async () => {
+    if (scanningSector) return;
+    setScanningSector(true);
+    try {
+      const res = await scanAirspaceSector(viewport.lat, viewport.lon, 250);
+      const st = useOsintStore.getState();
+      st.setLayer('aviation', true);
+      st.setLayerEntities('aviation', res.items);
+      st.updateFeedHealth('aviation', {
+        status: 'LIVE',
+        lastUpdated: Date.now(),
+        entityCount: res.items.length,
+        message: `Sector scan at ${viewport.lat.toFixed(1)}°, ${viewport.lon.toFixed(1)}° (${res.scannedCount} aircraft)`,
+      });
+      setScanNotice(
+        res.scannedCount > 0
+          ? `${res.scannedCount} ACFT (+${res.newlyAdded})`
+          : '0 IN SECTOR'
+      );
+      window.setTimeout(() => setScanNotice(null), 3200);
+    } finally {
+      setScanningSector(false);
+    }
+  };
 
   const measureSummary = useMemo(() => {
     if (measurePoints.length < 2) return null;
@@ -68,6 +97,11 @@ export const MapCameraControls = memo(function MapCameraControls() {
       className={`fixed top-[54px] ${rightOffsetClass} z-20 flex flex-col items-end gap-1.5 transition-all duration-200 pointer-events-auto`}
     >
       <div className="flex items-start gap-1.5">
+        {scanNotice && (
+          <div className="hud-panel rounded-[2px] px-2 py-1 font-mono-tac text-[9px] text-[#00E5FF] border border-[#00E5FF]/40">
+            SCAN · {scanNotice}
+          </div>
+        )}
         {(measureMode || measureSummary) && (
           <div className="hud-panel rounded-[2px] px-2.5 py-1.5 font-mono-tac text-[9px] flex items-center gap-2">
             {measureSummary ? (
@@ -196,6 +230,22 @@ export const MapCameraControls = memo(function MapCameraControls() {
               }`}
             >
               <ShieldAlert className="w-3.5 h-3.5" />
+            </ToolTipButton>
+
+            <ToolTipButton
+              onClick={handleScanSector}
+              label={
+                scanningSector
+                  ? 'Scanning Live ADS-B Sector...'
+                  : 'Scan Live ADS-B Traffic at Map Center (250 NM)'
+              }
+              className={`flex items-center justify-center w-7 h-7 transition-colors ${
+                scanningSector
+                  ? 'text-[#00E5FF] bg-[#00E5FF]/15 animate-pulse'
+                  : 'text-[#64768A] hover:text-[#00E5FF]'
+              }`}
+            >
+              <Radar className="w-3.5 h-3.5" />
             </ToolTipButton>
 
             <ToolTipButton

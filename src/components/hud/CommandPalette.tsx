@@ -6,10 +6,16 @@ import {
   Layers,
   MapPin,
   MoonStar,
+  Plane,
+  Radar,
   RotateCcw,
+  Satellite,
   Search,
   Terminal,
 } from 'lucide-react';
+import { lookupLiveAircraftGlobal, scanAirspaceSector } from '../../services/feeds/aviationFeed';
+import { searchLiveNoradSatellites } from '../../services/feeds/satelliteFeed';
+import { fetchAirportBriefing } from '../../services/registryService';
 import { runReconLookup, reconResultToEntity } from '../../services/recon/reconService';
 import { useOsintStore } from '../../store/useOsintStore';
 import { parseCoordinateInput } from '../../utils/coordinates';
@@ -17,7 +23,7 @@ import { LAYER_META, REGION_PRESETS, STRATEGIC_LOCATIONS } from '../../utils/con
 
 interface PaletteItem {
   id: string;
-  group: 'COORDS' | 'RECON' | 'TARGET' | 'LOCATION' | 'ACTION';
+  group: 'COORDS' | 'RECON' | 'AIRPORT' | 'LIVE ADS-B' | 'NORAD' | 'TARGET' | 'LOCATION' | 'ACTION';
   title: string;
   subtitle: string;
   run: () => void | Promise<void>;
@@ -35,6 +41,9 @@ export function CommandPalette() {
   const resetCamera = useOsintStore((s) => s.resetCamera);
   const addReconResult = useOsintStore((s) => s.addReconResult);
   const addReconEntity = useOsintStore((s) => s.addReconEntity);
+  const setLayer = useOsintStore((s) => s.setLayer);
+  const setLayerEntities = useOsintStore((s) => s.setLayerEntities);
+  const setSatelliteOriginFilter = useOsintStore((s) => s.setSatelliteOriginFilter);
   const setActiveDrawerTab = useOsintStore((s) => s.setActiveDrawerTab);
 
   const [query, setQuery] = useState('');
@@ -86,6 +95,99 @@ export function CommandPalette() {
           selectEntity(ent.id);
           setActiveDrawerTab('recon');
           flyTo(res.lat, res.lon, 5.5, 20, 0);
+        },
+      });
+    }
+
+    // 2b. Direct Registered ICAO Airport Intel + NOAA METAR + 150 NM Airspace Scan (e.g. KJFK, EGLL, VIDP)
+    if (/^[a-zA-Z]{4}$/.test(q)) {
+      const icao = q.toUpperCase();
+      results.push({
+        id: `airport-${icao}`,
+        group: 'AIRPORT',
+        title: `Airport Intel & METAR Scan: ${icao}`,
+        subtitle: 'Resolve HexDB airport, live NOAA METAR weather, and 150 NM ADS-B traffic',
+        run: async () => {
+          setOpen(false);
+          const ap = await fetchAirportBriefing(icao);
+          if (!ap || ap.lat === undefined || ap.lon === undefined) return;
+          const pinId = `recon-ap-${ap.icao}`;
+          addReconEntity({
+            id: pinId,
+            layer: 'recon',
+            callsign: ap.iata ? `${ap.icao} / ${ap.iata}` : ap.icao,
+            subtitle: `${ap.airport}${ap.countryCode ? ` (${ap.countryCode})` : ''}`,
+            classification: 'INFRA',
+            severity: ap.metar?.fltCat === 'IFR' || ap.metar?.fltCat === 'LIFR' ? 'ELEV' : 'INFO',
+            status: 'STATIONARY',
+            lat: ap.lat,
+            lon: ap.lon,
+            altitude: 0,
+            heading: 0,
+            speed: 0,
+            speedUnit: 'kts',
+            sparkline: [{ t: 'METAR', value: ap.metar?.tempC ?? 15 }],
+            timestamp: Date.now(),
+            source: 'LIVE',
+            metadata: {
+              reconType: 'AIRPORT',
+              icao: ap.icao,
+              iata: ap.iata,
+              airport: ap.airport,
+              countryCode: ap.countryCode,
+              flightCategory: ap.metar?.fltCat ?? 'N/A',
+              rawMetar: ap.metar?.rawOb ?? 'Unavailable',
+              altimeterHpa: ap.metar?.altimHpa,
+            },
+          });
+          setLayer('aviation', true);
+          flyTo(ap.lat, ap.lon, 7.2, 24, 0);
+          selectEntity(pinId);
+          const scan = await scanAirspaceSector(ap.lat, ap.lon, 150);
+          setLayerEntities('aviation', scan.items);
+        },
+      });
+    }
+
+    // 2c. Global Live ADS-B Aircraft / Callsign / Tail / ICAO24 Lookup & Live NORAD Search
+    if (
+      /^[a-zA-Z0-9-]{3,9}$/.test(q) &&
+      !parsedCoords &&
+      !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(q)
+    ) {
+      const token = q.toUpperCase();
+      results.push({
+        id: `adsb-live-${token}`,
+        group: 'LIVE ADS-B',
+        title: `Live Global ADS-B Find: ${token}`,
+        subtitle: 'Query adsb.fi worldwide by callsign, tail registration, or 6-hex ICAO24',
+        run: async () => {
+          setOpen(false);
+          const res = await lookupLiveAircraftGlobal(token);
+          setLayer('aviation', true);
+          setLayerEntities('aviation', res.items);
+          if (res.match) {
+            flyTo(res.match.lat, res.match.lon, 6.6, 26, 0);
+            selectEntity(res.match.id);
+          }
+        },
+      });
+      results.push({
+        id: `norad-live-${token}`,
+        group: 'NORAD',
+        title: `Live NORAD Satellite Query: ${token}`,
+        subtitle: 'Fetch registered orbital spacecraft matching query from NORAD catalog',
+        run: async () => {
+          setOpen(false);
+          const sats = await searchLiveNoradSatellites(token);
+          setLayer('satellites', true);
+          setLayerEntities('satellites', sats);
+          setSatelliteOriginFilter(`QUERY:${token}`);
+          const hit = sats.find((s) => s.callsign.toUpperCase().includes(token));
+          if (hit) {
+            flyTo(hit.lat, hit.lon, 3.4, 18, 0);
+            selectEntity(hit.id);
+          }
         },
       });
     }
@@ -213,7 +315,10 @@ export function CommandPalette() {
     resetCamera,
     selectEntity,
     setActiveDrawerTab,
+    setLayer,
+    setLayerEntities,
     setOpen,
+    setSatelliteOriginFilter,
     toggleLayer,
     toggleProjection,
     toggleTerminator,
@@ -276,17 +381,23 @@ export function CommandPalette() {
                   ? Compass
                   : item.group === 'RECON'
                     ? Terminal
-                    : item.group === 'TARGET'
-                      ? Crosshair
-                      : item.group === 'LOCATION'
-                        ? MapPin
-                        : item.id === 'act-proj'
-                          ? Globe2
-                          : item.id === 'act-term'
-                            ? MoonStar
-                            : item.id === 'act-reset'
-                              ? RotateCcw
-                              : Layers;
+                    : item.group === 'AIRPORT'
+                      ? Radar
+                      : item.group === 'LIVE ADS-B'
+                        ? Plane
+                        : item.group === 'NORAD'
+                          ? Satellite
+                          : item.group === 'TARGET'
+                            ? Crosshair
+                            : item.group === 'LOCATION'
+                              ? MapPin
+                              : item.id === 'act-proj'
+                                ? Globe2
+                                : item.id === 'act-term'
+                                  ? MoonStar
+                                  : item.id === 'act-reset'
+                                    ? RotateCcw
+                                    : Layers;
 
               return (
                 <button

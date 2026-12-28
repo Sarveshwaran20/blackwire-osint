@@ -180,7 +180,7 @@ async function fetchJsonChecked<T>(url: string, timeoutMs = 6000): Promise<T | n
   }
 }
 
-async function fetchAirportMetars(icaos: string[]): Promise<Record<string, AirportMetarRecord>> {
+export async function fetchAirportMetars(icaos: string[]): Promise<Record<string, AirportMetarRecord>> {
   const clean = Array.from(
     new Set(icaos.map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z0-9]{4}$/.test(c)))
   );
@@ -244,7 +244,7 @@ async function fetchAirportMetars(icaos: string[]): Promise<Record<string, Airpo
   return out;
 }
 
-async function fetchAirportMeta(icao: string): Promise<AirportMeta | null> {
+export async function fetchAirportMeta(icao: string): Promise<AirportMeta | null> {
   const code = icao.trim().toUpperCase();
   if (!/^[A-Z0-9]{4}$/.test(code)) return null;
   if (airportCache.has(code)) return airportCache.get(code) ?? null;
@@ -275,6 +275,19 @@ async function fetchAirportMeta(icao: string): Promise<AirportMeta | null> {
   };
   airportCache.set(code, parsed);
   return parsed;
+}
+
+export async function fetchAirportBriefing(
+  icao: string
+): Promise<AirportMeta | null> {
+  const code = icao.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) return null;
+  const [meta, metars] = await Promise.all([
+    fetchAirportMeta(code),
+    fetchAirportMetars([code]),
+  ]);
+  if (!meta) return null;
+  return { ...meta, metar: metars[meta.icao] ?? null };
 }
 
 export async function fetchAircraftRegistry(
