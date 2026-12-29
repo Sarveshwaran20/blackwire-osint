@@ -865,8 +865,9 @@ export function MapViewport() {
   }, [entitiesByLayer, playbackIndex, snapshots]);
 
   const visibleAviation = useMemo(() => {
-    if (!layers.aviation) return [];
-    const out: TrackedEntity[] = [];
+    if (!layers.aviation) return { list: [] as TrackedEntity[], priority: [] as TrackedEntity[] };
+    const list: TrackedEntity[] = [];
+    const priority: TrackedEntity[] = [];
     for (const e of activeEntitiesByLayer.aviation ?? []) {
       if (!filters.statuses[e.status]) continue;
       if (e.altitude * 3.28084 < filters.minAviationAltFt) continue;
@@ -880,9 +881,10 @@ export function MapViewport() {
       }
       if (filters.aviationFilter === 'DRONE' && role !== 'DRONE') continue;
       if (filters.aviationFilter === 'MIL' && role !== 'MIL') continue;
-      out.push(e);
+      list.push(e);
+      if (role === 'MIL' || role === 'DRONE') priority.push(e);
     }
-    return out;
+    return { list, priority };
   }, [
     activeEntitiesByLayer.aviation,
     filters.aviationFilter,
@@ -917,11 +919,6 @@ export function MapViewport() {
     return out;
   }, [activeEntitiesByLayer.maritime, filters.statuses, layers.maritime]);
 
-  const visibleMovingEntities = useMemo(
-    () => [...visibleAviation, ...visibleSatellites, ...visibleMaritime],
-    [visibleAviation, visibleSatellites, visibleMaritime]
-  );
-
   const visibleStaticEntities = useMemo(() => {
     const out: TrackedEntity[] = [];
     const staticOrder: LayerId[] = ['seismic', 'cyber', 'recon'];
@@ -943,9 +940,10 @@ export function MapViewport() {
 
   const visibleCameras = useMemo(() => {
     if (!layers.cameras) return [];
-    return (activeEntitiesByLayer.cameras ?? []).filter(
-      (c) => filters.statuses[c.status]
-    );
+    const allCams = activeEntitiesByLayer.cameras ?? [];
+    const st = filters.statuses;
+    if (st.ACTIVE && st.ELEVATED && st.CRITICAL && st.STATIONARY) return allCams;
+    return allCams.filter((c) => st[c.status]);
   }, [activeEntitiesByLayer.cameras, filters.statuses, layers.cameras]);
 
   // Initialize MapLibre GL JS once
@@ -1004,6 +1002,7 @@ export function MapViewport() {
     }, 5500);
 
     let mouseRaf = 0;
+    let lastHitCheckMs = 0;
     let latestPoint: { x: number; y: number; lat: number; lon: number; onCanvas: boolean } | null =
       null;
     const canvasEl = map.getCanvas();
@@ -1028,9 +1027,12 @@ export function MapViewport() {
         if (!latestPoint.onCanvas || !styleReadyRef.current || map.isMoving()) return;
         const stNow = useOsintStore.getState();
         if (stNow.measureMode || stNow.watchZoneDrawRadiusKm !== null) {
-          map.getCanvas().style.cursor = 'crosshair';
+          canvasEl.style.cursor = 'crosshair';
           return;
         }
+        const nowMs = performance.now();
+        if (nowMs - lastHitCheckMs < 65) return;
+        lastHitCheckMs = nowMs;
         const activeLayers = activeLayersRef.current;
         if (activeLayers.length === 0) return;
         const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
@@ -1038,7 +1040,7 @@ export function MapViewport() {
           [latestPoint.x + 7, latestPoint.y + 7],
         ];
         const hits = map.queryRenderedFeatures(bbox, { layers: activeLayers });
-        map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+        canvasEl.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
       });
     });
 
@@ -1209,7 +1211,7 @@ export function MapViewport() {
 
     blueprint3dRef.current?.updateData({
       enabled: show3D,
-      aircraft: show3D ? visibleAviation : [],
+      aircraft: show3D ? visibleAviation.list : [],
       satellites: show3D ? visibleSatellites : [],
       selectedId: selectedEntityId,
     });
@@ -1583,21 +1585,19 @@ export function MapViewport() {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
-    const features = new Array<GeoJSON.Feature>(visibleAviation.length);
-    for (let i = 0; i < visibleAviation.length; i++) {
-      const e = visibleAviation[i];
-      const role = e.metadata.aircraftRole as string | undefined;
+    const airList = visibleAviation.list;
+    const features = new Array<GeoJSON.Feature>(airList.length);
+    for (let i = 0; i < airList.length; i++) {
+      const e = airList[i];
+      const role = (e.metadata.aircraftRole as string | undefined) ?? 'CIVIL';
       const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
       features[i] = {
         type: 'Feature',
         properties: {
           id: e.id,
-          layer: 'aviation',
           callsign: e.callsign,
-          classification: e.classification,
-          aircraftRole: role ?? 'CIVIL',
+          aircraftRole: role,
           aviationKind,
-          severity: e.severity,
           heading: e.heading,
         },
         geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
@@ -1674,7 +1674,7 @@ export function MapViewport() {
     if (src) src.setData({ type: 'FeatureCollection', features: entityFeatures });
   }, [visibleSatellites, visibleMaritime, visibleStaticEntities, styleReadyTick]);
 
-  // 2. Sync trails, orbital ground tracks & velocity vectors independently from 15k point updates
+  // 2. Sync trails, orbital ground tracks & velocity vectors without scanning 10k civil planes when global
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
@@ -1686,38 +1686,30 @@ export function MapViewport() {
     const showCivilSeaVec = vecZoomTier >= 1;
     let shownSatOrbits = 0;
 
-    for (let i = 0; i < visibleMovingEntities.length; i++) {
-      const e = visibleMovingEntities[i];
+    // Only scan full aircraft list when zoomed in (`>=5.2`) or when trails are toggled ON
+    const airScanList =
+      showCivilAirVec || showTrails ? visibleAviation.list : visibleAviation.priority;
+    let selectedCivilHandled = false;
+
+    const pushAirVectorsAndTrails = (e: TrackedEntity) => {
       const isSelected = e.id === selectedEntityId;
       const role = e.metadata.aircraftRole as string | undefined;
       const aviationKind = (e.metadata.aviationKind as string | undefined) ?? 'FLIGHT';
 
-      const drawVector =
-        (e.layer === 'maritime' &&
-          e.speed >= 0.5 &&
-          (e.classification === 'MIL' || isSelected || showCivilSeaVec)) ||
-        (e.layer === 'aviation' &&
-          (role === 'MIL' || role === 'DRONE' || isSelected || showCivilAirVec));
-
-      if (drawVector) {
-        const vecKm = e.layer === 'aviation' ? 42 : 16;
-        const tip = destinationPoint(e.lat, e.lon, e.heading, vecKm);
+      if (role === 'MIL' || role === 'DRONE' || isSelected || showCivilAirVec) {
+        const tip = destinationPoint(e.lat, e.lon, e.heading, 42);
         if (Math.abs(tip[0] - e.lon) < 180) {
           vectorFeatures.push({
             type: 'Feature',
             properties: {
               color:
-                e.layer === 'maritime'
-                  ? e.classification === 'MIL'
+                role === 'DRONE'
+                  ? '#FF4D6D'
+                  : e.classification === 'MIL' || e.classification === 'GOV'
                     ? '#FFB020'
-                    : '#00FF9C'
-                  : role === 'DRONE'
-                    ? '#FF4D6D'
-                    : e.classification === 'MIL' || e.classification === 'GOV'
-                      ? '#FFB020'
-                      : aviationKind === 'PLANE'
-                        ? '#2DD4BF'
-                        : '#00E5FF',
+                    : aviationKind === 'PLANE'
+                      ? '#2DD4BF'
+                      : '#00E5FF',
             },
             geometry: {
               type: 'LineString',
@@ -1734,13 +1726,11 @@ export function MapViewport() {
             type: 'Feature',
             properties: {
               color:
-                e.layer === 'maritime'
-                  ? '#00FF9C'
-                  : role === 'DRONE'
-                    ? '#FF4D6D'
-                    : e.classification === 'MIL'
-                      ? '#FFB020'
-                      : '#00E5FF',
+                role === 'DRONE'
+                  ? '#FF4D6D'
+                  : e.classification === 'MIL'
+                    ? '#FFB020'
+                    : '#00E5FF',
               width: isSelected ? 2.2 : 1.15,
               opacity: isSelected ? 0.88 : 0.36,
             },
@@ -1748,8 +1738,57 @@ export function MapViewport() {
           });
         }
       }
+    };
 
-      if (e.layer === 'satellites' && e.orbitPath && e.orbitPath.length > 1) {
+    for (let i = 0; i < airScanList.length; i++) {
+      const e = airScanList[i];
+      if (e.id === selectedEntityId) selectedCivilHandled = true;
+      pushAirVectorsAndTrails(e);
+    }
+
+    if (!selectedCivilHandled && selectedEntityId?.startsWith('ac-')) {
+      const selAc = visibleAviation.list.find((e) => e.id === selectedEntityId);
+      if (selAc) pushAirVectorsAndTrails(selAc);
+    }
+
+    for (let i = 0; i < visibleMaritime.length; i++) {
+      const e = visibleMaritime[i];
+      const isSelected = e.id === selectedEntityId;
+      if (e.speed >= 0.5 && (e.classification === 'MIL' || isSelected || showCivilSeaVec)) {
+        const tip = destinationPoint(e.lat, e.lon, e.heading, 16);
+        if (Math.abs(tip[0] - e.lon) < 180) {
+          vectorFeatures.push({
+            type: 'Feature',
+            properties: {
+              color: e.classification === 'MIL' ? '#FFB020' : '#00FF9C',
+            },
+            geometry: {
+              type: 'LineString',
+              coordinates: [[e.lon, e.lat], tip],
+            },
+          });
+        }
+      }
+      if ((showTrails || isSelected) && e.trail && e.trail.length > 1) {
+        const segs = getCachedTrailSegments(e.trail);
+        for (const seg of segs) {
+          trailFeatures.push({
+            type: 'Feature',
+            properties: {
+              color: '#00FF9C',
+              width: isSelected ? 2.2 : 1.15,
+              opacity: isSelected ? 0.88 : 0.36,
+            },
+            geometry: { type: 'LineString', coordinates: seg },
+          });
+        }
+      }
+    }
+
+    for (let i = 0; i < visibleSatellites.length; i++) {
+      const e = visibleSatellites[i];
+      const isSelected = e.id === selectedEntityId;
+      if (e.orbitPath && e.orbitPath.length > 1) {
         const showThisOrbit =
           isSelected ||
           filters.satelliteOriginFilter !== 'ALL' ||
@@ -1795,7 +1834,9 @@ export function MapViewport() {
     const vecSrc = map.getSource('vectors-source') as maplibregl.GeoJSONSource | undefined;
     if (vecSrc) vecSrc.setData({ type: 'FeatureCollection', features: vectorFeatures });
   }, [
-    visibleMovingEntities,
+    visibleAviation,
+    visibleMaritime,
+    visibleSatellites,
     selectedEntityId,
     showTrails,
     vecZoomTier,
@@ -1818,15 +1859,13 @@ export function MapViewport() {
     if (selectedEntityId.startsWith('cam-')) {
       selectedEntity = visibleCameras.find((c) => c.id === selectedEntityId);
     } else if (selectedEntityId.startsWith('ac-')) {
-      selectedEntity = visibleAviation.find((e) => e.id === selectedEntityId);
+      selectedEntity = visibleAviation.list.find((e) => e.id === selectedEntityId);
     } else if (selectedEntityId.startsWith('sat-')) {
       selectedEntity = visibleSatellites.find((e) => e.id === selectedEntityId);
     } else if (selectedEntityId.startsWith('ais-')) {
       selectedEntity = visibleMaritime.find((e) => e.id === selectedEntityId);
     } else {
-      selectedEntity =
-        visibleStaticEntities.find((e) => e.id === selectedEntityId) ??
-        visibleMovingEntities.find((e) => e.id === selectedEntityId);
+      selectedEntity = visibleStaticEntities.find((e) => e.id === selectedEntityId);
     }
 
     if (selSrc) {
@@ -1858,7 +1897,9 @@ export function MapViewport() {
   }, [
     selectedEntityId,
     followEntityId,
-    visibleMovingEntities,
+    visibleAviation,
+    visibleSatellites,
+    visibleMaritime,
     visibleStaticEntities,
     visibleCameras,
     styleReadyTick,
@@ -1876,7 +1917,7 @@ export function MapViewport() {
       return;
     }
 
-    const ac = visibleAviation.find((e) => e.id === selectedFlightRoute.entityId);
+    const ac = visibleAviation.list.find((e) => e.id === selectedFlightRoute.entityId);
     const features: GeoJSON.Feature[] = [];
     const { origin, dest } = selectedFlightRoute;
 

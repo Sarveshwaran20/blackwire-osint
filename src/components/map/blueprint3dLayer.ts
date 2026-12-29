@@ -200,7 +200,8 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
 
   let dirty = true;
   let lastZoomBucket = -1;
-  let lastCenterBucket = '';
+  let lastCenterLngBucket = Number.POSITIVE_INFINITY;
+  let lastCenterLatBucket = Number.POSITIVE_INFINITY;
 
   const lineScratch = new GrowFloatBuffer(120_000);
   const triScratch = new GrowFloatBuffer(360_000);
@@ -416,13 +417,22 @@ export function createBlueprint3dLayer(map: maplibregl.Map): Blueprint3dLayerCon
       const gl = glRaw as WebGL2RenderingContext;
       const zoom = map.getZoom();
       const zoomBucket = Math.round(zoom * 4);
-      const centerBucket =
-        zoom >= 2.5
-          ? `${Math.round(map.getCenter().lng)}:${Math.round(map.getCenter().lat)}`
-          : 'global';
+      let lngBucket = 9999;
+      let latBucket = 9999;
+      if (zoom >= 2.5) {
+        const ctr = map.getCenter();
+        lngBucket = Math.round(ctr.lng);
+        latBucket = Math.round(ctr.lat);
+      }
 
-      if (dirty || zoomBucket !== lastZoomBucket || centerBucket !== lastCenterBucket) {
-        lastCenterBucket = centerBucket;
+      if (
+        dirty ||
+        zoomBucket !== lastZoomBucket ||
+        lngBucket !== lastCenterLngBucket ||
+        latBucket !== lastCenterLatBucket
+      ) {
+        lastCenterLngBucket = lngBucket;
+        lastCenterLatBucket = latBucket;
         rebuildGeometry(zoom);
         lineVboCapBytes = uploadBuffer(gl, lineVbo, lineScratch, lineVboCapBytes);
         triVboCapBytes = uploadBuffer(gl, triVbo, triScratch, triVboCapBytes);
